@@ -38,6 +38,17 @@ Last updated: 2026-11-11
   - System merge UI e2e: 3 tests;
   - full smoke suite: 171 passed.
 
+### New features, Phase 3: Reports (2026-12-03, branch `reports`, on `handover`)
+
+- **Done (ADR-0084, plan feature 8):** the Dashboard's Reports (7 days, 30 days, 12 weeks; time saved, downloaded,
+  busiest day, fastest merged speed, each network's share; stacked bars that read out by pointer or arrow keys), Export
+  CSV through a save dialog, the Monday summary notification (off until turned on), and "Saved by merging" in a
+  finished download's details past 30 s. Networks no longer connected keep a colour of their own in Reports.
+- Tests: new `reports.test.ts`, `ReportsSection.test.tsx`; new cases in `inspector.test.tsx` and
+  `useTrayStatus.test.tsx`; `reports.spec.ts` (2 e2e tests).
+- **Phase 3 is complete** with this PR and #118. Owner's checks still to do: a week of real data in Reports, and the
+  Monday notification on a built app.
+
 ### New features, Phase 3: hot-swap handover (2026-12-03, branch `handover`, on `main`)
 
 - **Done (ADR-0083, plan feature 1):** when a network drops (its interface goes, or it goes quiet for 1.5 s while
@@ -50,7 +61,6 @@ Last updated: 2026-11-11
   `NetworksScreen.test.tsx`, `downloadGlyphs.test.tsx`.
 - Not done, follow-ups: the system-merge helper's `down` link state as a drop; a fast-check property over drop and
   return sequences. Owner's manual check (unplug the iPhone, leave Wi-Fi range) still to do.
-- Next in Phase 3: the Reports screen (branch `reports`, on this one).
 
 ### New features, Phase 2: daily usage recording (2026-11-26, branch `usage-recording`, on `duplicates`)
 

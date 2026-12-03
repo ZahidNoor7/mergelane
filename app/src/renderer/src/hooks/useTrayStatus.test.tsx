@@ -130,6 +130,9 @@ describe('useTrayStatus', () => {
     expect(useAppStore.getState().screen).toBe('settings')
     act(() => showPlace!('networks'))
     expect(useAppStore.getState().screen).toBe('networks')
+    // The Monday summary's notification (ADR-0084).
+    act(() => showPlace!('dashboard'))
+    expect(useAppStore.getState().screen).toBe('dashboard')
     act(() => showPlace!('newDownload'))
     expect(useAppStore.getState().newDownloadOpen).toBe(true)
     unmount()

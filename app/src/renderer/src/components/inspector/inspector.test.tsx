@@ -572,6 +572,22 @@ describe('Inspector, finished and failed', () => {
     expect(within(actions).getByRole('button', { name: /Show in/ })).toBeTruthy()
   })
 
+  it('says the time merging saved, in place of the network count, once it is over 30 s', () => {
+    // 60 s active, 6 of 10 on the busiest network: alone it would have taken 100 s.
+    const long = { ...finished, completedAt: finished.startedAt + 60_000 } as FinishedDownload
+    show(<Inspector download={long} />)
+    expect(screen.getByText('Saved by merging').nextElementSibling!.textContent).toBe('40 s')
+    expect(screen.queryByText('Networks', { selector: 'dt' })).toBeNull()
+    cleanup()
+    // 30 s exactly is not over it.
+    const short = { ...finished, completedAt: finished.startedAt + 45_000 } as FinishedDownload
+    show(<Inspector download={short} />)
+    expect(screen.queryByText('Saved by merging')).toBeNull()
+    expect(screen.getByText('Networks', { selector: 'dt' }).nextElementSibling!.textContent).toBe(
+      '2'
+    )
+  })
+
   it('says where an NZB’s files stand, and when a file was moved', () => {
     const nzb = (files: Array<{ name: string; missing: number }>): FinishedDownload =>
       ({

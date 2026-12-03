@@ -16,6 +16,7 @@ export const IpcChannels = {
   historyEntries: 'history:entries',
   findDuplicate: 'history:find-duplicate',
   usageReport: 'usage:report',
+  saveReportCsv: 'usage:save-csv',
   historyLink: 'history:link',
   revealHistoryEntry: 'history:reveal',
   forgetHistory: 'history:forget',

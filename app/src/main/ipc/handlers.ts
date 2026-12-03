@@ -52,6 +52,9 @@ import {
 import { deviceBindingSupported } from '../network/deviceBinding'
 import { pendingLink, pendingLinks, releaseLink } from '../openLinks'
 import { testKnobs } from '../testKnobs'
+import { saveReportCsv } from '../reportExport'
+import { WeeklyReporter } from '../weeklyReport'
+import type { ShowPlace } from '../../shared/trayFlyout'
 import {
   closeTrayFlyout,
   openFromTray,
@@ -152,7 +155,10 @@ async function freeSpace(dir: string): Promise<number | null> {
   }
 }
 
-export function registerIpcHandlers(getWindow: () => BrowserWindow | null): DownloadManager {
+export function registerIpcHandlers(
+  getWindow: () => BrowserWindow | null,
+  showPlace: (place: ShowPlace) => void = () => {}
+): DownloadManager {
   const send = (channel: string, value: unknown): void => {
     const window = getWindow()
     if (window && !window.isDestroyed()) window.webContents.send(channel, value)
@@ -214,12 +220,14 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
     if (isThemeId(patch?.appearanceTheme) || (patch && 'solidGlass' in patch)) {
       applyWindowMaterial(getWindow())
     }
+    const before = await loadSettings()
     await saveSettings(patch)
     // Read back rather than taken from the patch: what was saved is what passed the checks.
     const saved = await loadSettings()
     applyMenuBarSettings(saved)
     applyClipboardSettings(saved)
     await manager.applySettings(saved)
+    await weekly.settingsChanged(before, saved)
   })
 
   // Answered via sendSync from the preload, which blocks the page until returnValue is set — so a
@@ -261,6 +269,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
         offerCopiedLinks: settings.offerCopiedLinks === true,
         catchFreshLinks: settings.catchFreshLinks !== false,
         keepAwake: settings.keepAwake !== false,
+        weeklyReport: settings.weeklyReport === true,
         afterQueue: settings.afterQueue ?? 'nothing',
         historyKeep: settings.historyKeep ?? 'forever',
         duplicateCheck: settings.duplicateCheck ?? 'both',
@@ -290,6 +299,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
         offerCopiedLinks: false,
         catchFreshLinks: true,
         keepAwake: true,
+        weeklyReport: false,
         afterQueue: 'nothing',
         historyKeep: 'forever',
         duplicateCheck: 'both',
@@ -371,6 +381,13 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
   handle('listHistory', async () => listHistory())
   // Daily usage for Reports (ADR-0082): every day from `from`, as written and as counted since.
   handle('usageReport', async (_event, from) => manager.usage.report(from))
+  handle('saveReportCsv', async (_event, csv) => saveReportCsv(getWindow(), csv))
+  // Reports' Monday summary (ADR-0084), from launch on.
+  const weekly = new WeeklyReporter({
+    report: (from) => manager.usage.report(from),
+    showDashboard: () => showPlace('dashboard')
+  })
+  weekly.start()
   // Before a download starts (ADR-0081): one already had, by its link, or the same file elsewhere.
   handle('findDuplicate', async (_event, query) => {
     const settings = await loadSettings()

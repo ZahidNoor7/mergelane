@@ -63,6 +63,8 @@ export interface IpcContract {
   /** Before a download starts: one already had (ADR-0081), as Settings › Downloads asks. */
   findDuplicate: { args: [query: DuplicateQuery]; result: DuplicateMatch | null }
   usageReport: { args: [from: string]; result: UsageReport }
+  /** Reports' Export CSV: asks where, then saves it (ADR-0084). Null when the user cancels. */
+  saveReportCsv: { args: [csv: string]; result: { fileName: string } | null }
   /** An entry's whole link, opened from the keychain; null for one History no longer has. */
   historyLink: { args: [id: string]; result: string | null }
   /** Shows an entry's file in its folder; false when it isn't there. */

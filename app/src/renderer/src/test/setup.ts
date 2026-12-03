@@ -27,6 +27,7 @@ const initialState: InitialState = {
   offerCopiedLinks: false,
   catchFreshLinks: true,
   keepAwake: true,
+  weeklyReport: false,
   afterQueue: 'nothing',
   historyKeep: 'forever',
   duplicateCheck: 'both',

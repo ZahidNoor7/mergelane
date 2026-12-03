@@ -194,6 +194,9 @@ interface AppStore {
   /** Persisted — Settings › General › Keep the computer awake while downloading (ADR-0079). */
   keepAwake: boolean
   setKeepAwake: (on: boolean) => void
+  /** Reports' "A summary every Monday morning" (ADR-0084). */
+  weeklyReport: boolean
+  setWeeklyReport: (on: boolean) => void
   /** Persisted — Settings › General › When the queue finishes (ADR-0079). */
   afterQueue: AfterQueue
   setAfterQueue: (afterQueue: AfterQueue) => void
@@ -491,6 +494,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setCatchFreshLinks: (catchFreshLinks) => {
     set({ catchFreshLinks })
     persist({ catchFreshLinks: catchFreshLinks ? undefined : false })
+  },
+  weeklyReport: initial.weeklyReport,
+  setWeeklyReport: (weeklyReport) => {
+    set({ weeklyReport })
+    persist({ weeklyReport: weeklyReport || undefined })
   },
   keepAwake: initial.keepAwake,
   setKeepAwake: (keepAwake) => {

@@ -33,8 +33,22 @@ function knownNetworks(store: ReturnType<typeof useAppStore.getState>): string {
  * download, running or finished, used), so each screen agrees on which network is which color.
  * The function returned stays the same until a network or a preference changes, so it can be
  * handed to memoized rows. */
-export function useNetworkVisuals(): ResolveNetworkVisual {
-  const known = useAppStore(knownNetworks)
+export function useNetworkVisuals(
+  /** Networks only the caller knows of, such as Reports' from weeks ago, given colours of their own
+   * among the rest rather than all sharing the fallback. */
+  extra: ReadonlyArray<readonly [id: string, kind: NetworkInterfaceKind]> = []
+): ResolveNetworkVisual {
+  const stored = useAppStore(knownNetworks)
+  const extraKey = JSON.stringify(extra)
+  const known = useMemo(() => {
+    if (extra.length === 0) return stored
+    const networks = new Map<string, NetworkInterfaceKind>(JSON.parse(stored))
+    for (const [id, kind] of JSON.parse(extraKey) as [string, NetworkInterfaceKind][]) {
+      if (!networks.has(id)) networks.set(id, kind)
+    }
+    return JSON.stringify([...networks])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- extraKey stands for extra.
+  }, [stored, extraKey])
   const preferences = useAppStore((store) => store.networkPreferences)
   // The theme's network colours in the current mode, which an extra network's colour must not
   // look like (assignNetworkColors).

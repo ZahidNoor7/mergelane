@@ -722,6 +722,12 @@ export interface AppSettings {
   /** Settings › Downloads › Warn before downloading something you already have; missing is Link
    * or file (ADR-0081). */
   duplicateCheck?: Exclude<DuplicateCheck, 'both'>
+  /** Only ever saved as true: Reports' "A summary every Monday morning" is off unless turned on
+   * (ADR-0084). */
+  weeklyReport?: boolean
+  /** The Monday ('YYYY-MM-DD') whose summary was last sent, or was counted as sent when the summary
+   * was turned on after that Monday's 09:00, so the first one waits for the next Monday. */
+  weeklyReportSent?: string
   /** Only ever saved as false: Mergelane checks for updates once a day unless turned off. */
   updateAutoCheck?: boolean
   /** Only ever saved as 'beta': Stable is the default. */
@@ -801,6 +807,7 @@ export interface InitialState {
   offerCopiedLinks: boolean
   catchFreshLinks: boolean
   keepAwake: boolean
+  weeklyReport: boolean
   afterQueue: AfterQueue
   historyKeep: HistoryKeep
   duplicateCheck: DuplicateCheck

@@ -58,6 +58,7 @@ const mergelaneApi = {
   historyEntries: () => invoke('historyEntries'),
   findDuplicate: (query: DuplicateQuery) => invoke('findDuplicate', query),
   usageReport: (from: string) => invoke('usageReport', from),
+  saveReportCsv: (csv: string) => invoke('saveReportCsv', csv),
   historyLink: (id: string) => invoke('historyLink', id),
   revealHistoryEntry: (id: string) => invoke('revealHistoryEntry', id),
   forgetHistory: () => invoke('forgetHistory'),

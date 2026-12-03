@@ -53,6 +53,8 @@ export function useTrayStatus(): void {
       window.mergelane.onShowPlace((place) => {
         if (place === 'settings') openSettings()
         else if (place === 'newDownload') openNewDownload()
+        // The Monday summary's notification (ADR-0084): Reports is on the Dashboard.
+        else if (place === 'dashboard') setScreen('dashboard')
         else setScreen('networks')
       }),
     [openSettings, openNewDownload, setScreen]

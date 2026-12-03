@@ -159,6 +159,13 @@ function sanitizeSettings(parsed: unknown): AppSettings {
   if (parsed.offerCopiedLinks === true) settings.offerCopiedLinks = true
   if (parsed.catchFreshLinks === false) settings.catchFreshLinks = false
   if (parsed.keepAwake === false) settings.keepAwake = false
+  if (parsed.weeklyReport === true) settings.weeklyReport = true
+  if (
+    typeof parsed.weeklyReportSent === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(parsed.weeklyReportSent)
+  ) {
+    settings.weeklyReportSent = parsed.weeklyReportSent
+  }
   if (isAfterQueue(parsed.afterQueue) && parsed.afterQueue !== 'nothing') {
     settings.afterQueue = parsed.afterQueue
   }

@@ -120,6 +120,7 @@ export class Origin {
     request: OriginRequest
   ) => { content: Buffer; etag: string | null } | undefined = () => undefined
   private holdAt: number | null = null
+  private muted: ((request: OriginRequest) => boolean) | null = null
   private holdReached: (() => void) | null = null
   private holdRelease: (() => void) | null = null
   private releasePromise: Promise<void> = Promise.resolve()
@@ -195,6 +196,16 @@ export class Origin {
     this.reachedPromise = new Promise((resolve) => (this.holdReached = resolve))
     this.releasePromise = new Promise((resolve) => (this.holdRelease = resolve))
     return this.reachedPromise
+  }
+
+  /** Goes quiet, mid-body or before any body, on the requests `which` picks, until unmute(): a
+   * network that stops getting through without going away. */
+  mute(which: (request: OriginRequest) => boolean): void {
+    this.muted = which
+  }
+
+  unmute(): void {
+    this.muted = null
   }
 
   release(): void {
@@ -309,6 +320,10 @@ export class Origin {
     let position = start
     while (position < bodyEnd) {
       if (res.destroyed) return
+      if (this.muted?.(request)) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        continue
+      }
       if (cutAfter !== null && position - start >= cutAfter) {
         if (cutDelayMs) await new Promise((resolve) => setTimeout(resolve, cutDelayMs))
         req.socket.destroy()

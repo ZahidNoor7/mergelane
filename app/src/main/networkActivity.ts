@@ -1,7 +1,9 @@
 import { join } from 'node:path'
 import { app } from 'electron'
+import type { Handover } from '../shared/handover'
 import {
   appendNetworkEvents,
+  attachHandover,
   heldSpeed,
   HELD_SECONDS,
   raiseFastest,
@@ -58,6 +60,17 @@ export class NetworkActivityLog {
           ? reconcileAtLaunch(this.activity.events, networks, at)
           : appendNetworkEvents(this.activity.events, this.previous, networks, at)
       this.previous = networks
+      if (events === this.activity.events) return
+      this.activity = { ...this.activity, events }
+      this.onChange(this.activity)
+      return this.save()
+    })
+  }
+
+  /** A download's handover after a network dropped (ADR-0083): added to that drop in the log. */
+  handedOver(handover: Handover): void {
+    this.queue = this.queue.then(() => {
+      const events = attachHandover(this.activity.events, handover)
       if (events === this.activity.events) return
       this.activity = { ...this.activity, events }
       this.onChange(this.activity)

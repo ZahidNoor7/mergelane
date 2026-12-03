@@ -2,6 +2,7 @@ import type { LinkEvent } from '../../../shared/daemon-api'
 import type { AfterQueue } from './queueEnd'
 import type { HistoryKeep } from './history'
 import type { DuplicateCheck } from './duplicates'
+import type { Handover } from './handover'
 import type { BrowserContact, BrowserId, ExtensionKind } from './browsers'
 import type { CaptureRules } from './captureRules'
 import type { MenuBarSpeedText } from './menuBarPanel'
@@ -385,6 +386,9 @@ export interface HttpDownloadState extends DownloadStateBase {
   blockSizeBytes: number
   /** The disk can't keep up: most streams are waiting for their writes (see concurrency.ts). */
   diskLimited?: boolean
+  /** The last time a network dropped mid-download and the others took its blocks over
+   * (shared/handover.ts, ADR-0083). */
+  handover?: Handover
   fromBrowser?: string
   /** The page the browser was on when it handed the download over: where a fresh link is got
    * again (ADR-0078). */

@@ -352,6 +352,56 @@ test.describe('stream count @smoke', () => {
   })
 })
 
+// Hot-swap handover (ADR-0083): a network that drops mid-download leaves its streams to the rest.
+test.describe('taking over a dropped network’s streams @smoke', () => {
+  test('the networks still up share them evenly, at once', () => {
+    const controller = new ConcurrencyController(MAX)
+    expect(controller.absorb(8, [network('a', 8), network('b', 8)], 1000)).toEqual([
+      { kind: 'add', networkId: 'a', count: 4 },
+      { kind: 'add', networkId: 'b', count: 4 }
+    ])
+    expect(controller.absorb(3, [network('a', 8), network('b', 8)], 1000)).toEqual([
+      { kind: 'add', networkId: 'a', count: 2 },
+      { kind: 'add', networkId: 'b', count: 2 }
+    ])
+  })
+
+  test('never past a network’s limit: the most, its share of it or a server’s ceiling', () => {
+    expect(new ConcurrencyController(MAX).absorb(16, [network('a', 30)], 1000)).toEqual([
+      { kind: 'add', networkId: 'a', count: 2 }
+    ])
+    expect(new ConcurrencyController(MAX).absorb(4, [network('a', MAX)], 1000)).toEqual([])
+    const shared = new ConcurrencyController(MAX, true, () => 10)
+    expect(shared.absorb(8, [network('a', 8)], 1000)).toEqual([
+      { kind: 'add', networkId: 'a', count: 2 }
+    ])
+  })
+
+  test('no more than the work left can keep busy', () => {
+    const controller = new ConcurrencyController(MAX)
+    expect(controller.absorb(8, [network('a', 8), network('b', 8)], 5)).toEqual([
+      { kind: 'add', networkId: 'a', count: 4 },
+      { kind: 'add', networkId: 'b', count: 1 }
+    ])
+    expect(controller.absorb(8, [network('a', 8)], 0)).toEqual([])
+  })
+
+  test('nothing when the count is the user’s pick, nothing was lost, or no network is left', () => {
+    expect(new ConcurrencyController(4, false).absorb(4, [network('a', 4)], 1000)).toEqual([])
+    expect(new ConcurrencyController(MAX).absorb(0, [network('a', 8)], 1000)).toEqual([])
+    expect(new ConcurrencyController(MAX).absorb(8, [], 1000)).toEqual([])
+  })
+
+  test('the streams taken over are kept: the next look carries on from them', () => {
+    const controller = new ConcurrencyController(MAX)
+    const [added] = controller.absorb(8, [network('a', 8)], 1000)
+    const streams = 8 + added.count
+    expect(controller.tick({ now: 0, networks: [network('a', streams)], spareWork: 1000 })).toEqual(
+      [{ kind: 'add', networkId: 'a', count: MAX - streams }]
+    )
+  })
+})
+
 test.describe('disk watch @smoke', () => {
   test('reads the download as a whole, by the clock', () => {
     const watch = new DiskWatch()

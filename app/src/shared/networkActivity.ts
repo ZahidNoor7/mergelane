@@ -1,3 +1,4 @@
+import { mergeHandovers, type Handover } from './handover'
 import type { NetworkInterfaceInfo, NetworkInterfaceKind } from './types'
 
 // What the Dashboard's "Today" and the Networks screen's "Recent network dropouts" remember across
@@ -20,6 +21,9 @@ export interface NetworkEvent {
   whileClosed?: boolean
   /** How many networks were left after the change. */
   left: number
+  /** For a drop mid-download: what the networks left took over, every download's together
+   * (shared/handover.ts, ADR-0083). */
+  handover?: Handover
 }
 
 /** The most kept: older ones drop off the front. */
@@ -163,6 +167,25 @@ export function fastestToday(fastest: DailyFastest | undefined, now: number): nu
   return fastest?.day === localDay(now) ? fastest.bytesPerSec : undefined
 }
 
+/** How far apart a drop and a download's handover may be seen and still be the same drop: the
+ * handover is measured from when the download saw it, a little before or after the log did. */
+export const HANDOVER_MATCH_MS = 10_000
+
+/** A download's handover, added to the drop it followed: its network's latest drop, if that is
+ * within HANDOVER_MATCH_MS of it. Two downloads' from the same drop become one (mergeHandovers).
+ * One with no such drop, seen only because the network went quiet, leaves the log as it was. */
+export function attachHandover(events: NetworkEvent[], handover: Handover): NetworkEvent[] {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event.id !== handover.from || event.change !== 'dropped') continue
+    if (Math.abs(event.at - handover.at) > HANDOVER_MATCH_MS) return events
+    const next = [...events]
+    next[index] = { ...event, handover: mergeHandovers(event.handover, handover) }
+    return next
+  }
+  return events
+}
+
 const KINDS: NetworkInterfaceKind[] = ['wifi', 'usb', 'ethernet', 'bridge', 'other']
 const CHANGES: NetworkEvent['change'][] = ['dropped', 'recovered', 'joined']
 
@@ -171,6 +194,15 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0
 
+function handoverOf(value: unknown, from: string): Handover | undefined {
+  if (!isRecord(value)) return undefined
+  const { to, chunks, ms, at } = value
+  if (!Array.isArray(to) || to.length === 0) return undefined
+  if (!to.every((id) => typeof id === 'string' && id !== '')) return undefined
+  if (!isCount(chunks) || chunks < 1 || !isCount(ms) || !isCount(at)) return undefined
+  return { from, to: [...(to as string[])], chunks, ms, at }
+}
+
 function eventOf(value: unknown): NetworkEvent | null {
   if (!isRecord(value)) return null
   const { id, osName, kind, change, at, downForMs, whileClosed, left } = value
@@ -178,7 +210,7 @@ function eventOf(value: unknown): NetworkEvent | null {
   if (!KINDS.includes(kind as NetworkInterfaceKind)) return null
   if (!CHANGES.includes(change as NetworkEvent['change'])) return null
   if (!isCount(at) || !isCount(left)) return null
-  return {
+  const event: NetworkEvent = {
     id,
     osName,
     kind: kind as NetworkInterfaceKind,
@@ -188,6 +220,8 @@ function eventOf(value: unknown): NetworkEvent | null {
     ...(change === 'recovered' && whileClosed === true ? { whileClosed: true } : {}),
     left
   }
+  const handover = change === 'dropped' ? handoverOf(value.handover, id) : undefined
+  return handover ? { ...event, handover } : event
 }
 
 /** The saved file, checked like any input: it may be hand-edited or from another version. A

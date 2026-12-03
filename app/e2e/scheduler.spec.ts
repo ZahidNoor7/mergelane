@@ -46,13 +46,15 @@ function state(parts: {
   attempts?: [number, AttemptView[]][]
   avoid?: [number, string][]
   hedgesUsed?: [number, number][]
+  released?: [number, number][]
 }): SchedulerState {
   return {
     blocks: parts.blocks,
     streams: parts.streams ?? [],
     attempts: new Map(parts.attempts),
     avoid: new Map(parts.avoid),
-    hedgesUsed: new Map(parts.hedgesUsed)
+    hedgesUsed: new Map(parts.hedgesUsed),
+    released: parts.released && new Map(parts.released)
   }
 }
 
@@ -108,6 +110,59 @@ test.describe('scheduler: taking the next block @smoke', () => {
       avoid: [[0, 'b']]
     })
     expect(pick(s, 0, 'a')).toBe('primary:0')
+  })
+
+  // Hot-swap handover (ADR-0083): a dropped network's blocks never wait behind the queue.
+  test('a block a dropped network let go of is taken before the rest, the longest waiting first', () => {
+    const s = state({
+      blocks: [block(0), block(1), block(2), block(3)],
+      released: [
+        [3, NOW - 100],
+        [2, NOW - 300]
+      ]
+    })
+    expect(pick(s, 9, 'a')).toBe('primary:2')
+  })
+
+  test('…once it is waiting: one still held, or already finished, is passed over', () => {
+    const s = state({
+      blocks: [block(0), block(1, 'downloading'), block(2, 'completed'), block(3)],
+      released: [
+        [1, NOW - 500],
+        [2, NOW - 400],
+        [3, NOW - 100],
+        // An index from before the blocks changed: never trusted.
+        [7, NOW - 900]
+      ]
+    })
+    expect(pick(s, 9, 'a')).toBe('primary:3')
+  })
+
+  test('…and not by the network that dropped it while another is free to', () => {
+    const s = state({
+      blocks: [block(0), block(1)],
+      streams: [stream(0, 'a', 'pending'), stream(1, 'b', 'pending')],
+      avoid: [[1, 'b']],
+      released: [[1, NOW - 100]]
+    })
+    expect(pick(s, 1, 'b')).toBe('primary:0')
+    expect(pick(s, 0, 'a')).toBe('primary:1')
+  })
+
+  test('…nor while the other network’s streams are all busy: they take it when they are done', () => {
+    const s = state({
+      blocks: [block(0), block(1)],
+      streams: [stream(0, 'a', 'downloading'), stream(1, 'b', 'pending')],
+      avoid: [
+        [0, 'b'],
+        [1, 'b']
+      ],
+      released: [[1, NOW - 100]]
+    })
+    // Block 0 is only one b's request got nothing from: with a busy, b takes it back.
+    expect(pick(s, 1, 'b')).toBe('primary:0')
+    // With no other network left at all, b takes its own back first, so it can never be stranded.
+    expect(pick({ ...s, streams: [stream(1, 'b', 'pending')] }, 1, 'b')).toBe('primary:1')
   })
 
   test('never a deadlock: with a block waiting and a stream idle, some idle stream takes it', () => {

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
+import type { Handover } from './handover'
 import {
   appendNetworkEvents,
+  attachHandover,
   dropoutsSince,
   fastestToday,
+  HANDOVER_MATCH_MS,
   heldSpeed,
   HELD_SECONDS,
   localDay,
@@ -131,6 +134,74 @@ describe('the fastest merged speed', () => {
     expect(fastestToday(first, NOW)).toBe(100)
     expect(fastestToday(first, NOW + 24 * HOUR)).toBeUndefined()
     expect(fastestToday(undefined, NOW)).toBeUndefined()
+  })
+})
+
+describe('a handover in the log', () => {
+  const handover = (fields: Partial<Handover> = {}): Handover => ({
+    from: 'en0',
+    to: ['en7'],
+    chunks: 2,
+    ms: 300,
+    at: NOW + 200,
+    ...fields
+  })
+
+  it('goes with its network’s latest drop', () => {
+    const events = [
+      event({ at: NOW - HOUR }),
+      event({ id: 'en7', at: NOW }),
+      event({ at: NOW }),
+      event({ change: 'recovered', at: NOW + 100 })
+    ]
+    const attached = attachHandover(events, handover())
+    expect(attached[2]).toEqual(event({ at: NOW, handover: handover() }))
+    expect(attached.filter((entry) => entry.handover)).toHaveLength(1)
+    // The log it was given is left as it was.
+    expect(events[2].handover).toBeUndefined()
+  })
+
+  it('two downloads’ handovers from one drop are one', () => {
+    const once = attachHandover([event({})], handover())
+    const twice = attachHandover(once, handover({ to: ['en8'], chunks: 1, ms: 500, at: NOW }))
+    expect(twice[0].handover).toEqual({
+      from: 'en0',
+      to: ['en7', 'en8'],
+      chunks: 3,
+      ms: 500,
+      at: NOW
+    })
+  })
+
+  it('is left out with no drop near it: a network that went quiet but never went away', () => {
+    const events = [event({ at: NOW - HANDOVER_MATCH_MS - 201 }), event({ id: 'en7' })]
+    expect(attachHandover(events, handover())).toBe(events)
+    expect(attachHandover([], handover())).toEqual([])
+  })
+
+  it('is kept in the saved file, when well formed and on a drop', () => {
+    const kept = handover()
+    const saved = {
+      events: [
+        event({ at: NOW - 3000, handover: kept }),
+        // Someone else's network in it: the event's own is what counts.
+        { ...event({ at: NOW - 2500 }), handover: { ...kept, from: 'en9' } },
+        { ...event({ at: NOW - 2000 }), handover: { ...kept, to: [] } },
+        { ...event({ at: NOW - 1500 }), handover: { ...kept, to: ['en7', 4] } },
+        { ...event({ at: NOW - 1000 }), handover: { ...kept, chunks: 0 } },
+        { ...event({ at: NOW - 500 }), handover: 'quick' },
+        { ...event({ change: 'recovered', at: NOW }), handover: kept }
+      ]
+    }
+    expect(sanitizeNetworkActivity(saved, NOW).events).toEqual([
+      event({ at: NOW - 3000, handover: kept }),
+      event({ at: NOW - 2500, handover: kept }),
+      event({ at: NOW - 2000 }),
+      event({ at: NOW - 1500 }),
+      event({ at: NOW - 1000 }),
+      event({ at: NOW - 500 }),
+      event({ change: 'recovered', at: NOW })
+    ])
   })
 })
 

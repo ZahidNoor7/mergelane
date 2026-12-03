@@ -63,6 +63,9 @@ export interface SchedulerState {
   diskBehind?: boolean
   /** By block index, what splits have fetched ahead of its frontier. */
   segments?: ReadonlyMap<number, readonly Segment[]>
+  /** By block index, when a block in flight was handed back by a network that dropped (ADR-0083):
+   * taken first, oldest first, so a dropped network's blocks never wait behind the rest. */
+  released?: ReadonlyMap<number, number>
 }
 
 export interface SchedulerPolicy {
@@ -146,17 +149,33 @@ function firstGap(
  * nothing is left to another network, for as long as a stream there is free to take it.
  * Otherwise a network that isn't answering would be handed the same block again and again, by
  * whichever of its streams asked first, while healthy networks sat idle beside it. With no other
- * network free the block is taken anyway, so it can never be stranded. */
+ * network free the block is taken anyway, so it can never be stranded. A block a dropped network
+ * handed back comes before the rest, the longest waiting first, and is left to the other networks
+ * while they have any stream. */
 function nextWaitingBlock(state: SchedulerState, networkId: string): HttpBlockState | undefined {
   // A pending stream is one waiting for work (see ChunkStatus).
   const otherNetworkFree = state.streams.some(
     (stream) => stream.interfaceId !== networkId && stream.status === 'pending'
   )
-  return state.blocks.find(
-    (block) =>
-      block.status === 'pending' &&
-      !(otherNetworkFree && state.avoid.get(block.index) === networkId)
-  )
+  // One a dropped network let go of stays away from it while another network has any stream at
+  // all, free or not: the one stream it keeps asking would only take it back and stall it again.
+  const otherNetworkUp = state.streams.some((stream) => stream.interfaceId !== networkId)
+  const takes = (block: HttpBlockState | undefined): block is HttpBlockState =>
+    block?.status === 'pending' &&
+    !(
+      state.avoid.get(block.index) === networkId &&
+      (state.released?.has(block.index) ? otherNetworkUp : otherNetworkFree)
+    )
+  let released: HttpBlockState | undefined
+  let since = Infinity
+  for (const [index, at] of state.released ?? []) {
+    const block = state.blocks[index]
+    if (block?.index === index && takes(block) && at < since) {
+      released = block
+      since = at
+    }
+  }
+  return released ?? state.blocks.find(takes)
 }
 
 /** A stretch of a block in flight that nobody is fetching, past its frontier. Taken like a

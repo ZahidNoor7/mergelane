@@ -173,6 +173,7 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
     sendEverywhere(IpcChannels.networksChanged, list)
   })
   const manager = new DownloadManager(getWindow, networks)
+  manager.onHandover = (handover) => activity.handedOver(handover)
   setInterval(() => {
     const speed = manager.totalSpeed()
     activity.sample(speed)

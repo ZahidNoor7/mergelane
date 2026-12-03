@@ -233,6 +233,27 @@ describe('NetworksScreen', () => {
     ])
   })
 
+  it('a drop whose chunks the other networks took over mid-download says how many and how fast', () => {
+    useAppStore.setState({
+      networkEvents: [
+        {
+          id: 'en5',
+          osName: 'Ethernet',
+          kind: 'ethernet',
+          change: 'dropped',
+          at: NOW - 10_000,
+          left: 1,
+          handover: { from: 'en5', to: ['en0', 'en9'], chunks: 4, ms: 380, at: NOW - 10_000 }
+        }
+      ]
+    })
+    show()
+    const [item] = within(screen.getByRole('log')).getAllByRole('listitem')
+    expect(item.textContent).toBe(
+      'Ethernet en5 dropped. 4 chunks moved to Wi-Fi and Dock in 0.4 s, no pausejust now'
+    )
+  })
+
   it('a dropout from before a restart: back while Mergelane was closed, days ago', () => {
     useAppStore.setState({
       networkEvents: [

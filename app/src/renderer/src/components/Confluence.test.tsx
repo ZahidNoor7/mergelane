@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HANDOVER_SHOWN_MS, type Handover } from '@shared/handover'
 import { Confluence, PLACEHOLDER_LANES, type ConfluenceLane } from './Confluence'
 
 /** A megabyte a second, as speeds count it (1,000s; ADR-0071). */
@@ -261,5 +262,90 @@ describe('Confluence', () => {
       'listitem'
     )
     expect(rows[0].getAttribute('aria-label')).toBe('Wi-Fi: idle')
+  })
+
+  // Hot-swap handover (ADR-0083).
+  describe('a network that dropped mid-download', () => {
+    const dropped: ConfluenceLane[] = [
+      { id: 'en0', name: 'Wi-Fi', color: 'var(--color-wifi)', speed: 0, down: true },
+      { id: 'en7', name: 'iPhone USB', color: 'var(--color-usb)', speed: 3 * MB },
+      { id: 'en5', name: 'Ethernet', color: 'var(--color-ethernet)', speed: 3 * MB }
+    ]
+    const handover = (fields: Partial<Handover> = {}): Handover => ({
+      from: 'en0',
+      to: ['en5', 'en7'],
+      chunks: 3,
+      ms: 420,
+      at: Date.now(),
+      ...fields
+    })
+
+    it('says how many chunks moved and how fast, in place of the gain, as one status message', () => {
+      render(<Confluence lanes={dropped} handover={handover()} />)
+      measure(600)
+      const note = screen.getByRole('status')
+      expect(note.getAttribute('aria-atomic')).toBe('true')
+      expect(note.textContent).toBe('Wi-Fi dropped: 3 chunks handed over in 0.4 s, no pause.')
+      expect(screen.queryByText(/your fastest network/)).toBeNull()
+    })
+
+    it('draws a path from the dropped lane to each lane that took chunks, with capsules moving along it', () => {
+      const { container } = render(<Confluence lanes={dropped} handover={handover()} />)
+      measure(600)
+      const paths = container.querySelectorAll('[data-handover-path]')
+      expect(paths).toHaveLength(2)
+      expect(paths[0].querySelector('path')!.getAttribute('stroke')).toBe('var(--color-ethernet)')
+      expect(paths[0].querySelectorAll('rect')).toHaveLength(3)
+      expect(paths[0].querySelector('animateMotion')).toBeTruthy()
+    })
+
+    it('under Reduce Motion, a still dot where the chunks land instead of moving capsules', () => {
+      reduceMotion = true
+      const { container } = render(<Confluence lanes={dropped} handover={handover()} />)
+      measure(600)
+      const path = container.querySelector('[data-handover-path]')!
+      expect(path.querySelector('rect')).toBeNull()
+      expect(path.querySelector('circle')).toBeTruthy()
+    })
+
+    it('says it in a sentence when narrow, naming the lanes that took the chunks', () => {
+      render(<Confluence lanes={dropped} handover={handover({ chunks: 1, ms: 1250 })} />)
+      measure(400)
+      expect(screen.getByRole('status').textContent).toBe(
+        'Wi-Fi dropped. 1 chunk moved to Ethernet and iPhone USB in 1.3 s, no pause.'
+      )
+    })
+
+    it('names a network with no lane by its id, and draws no path without both ends', () => {
+      const { container } = render(
+        <Confluence lanes={dropped.slice(1)} handover={handover({ to: ['en5', 'en9'] })} />
+      )
+      measure(400)
+      expect(screen.getByRole('status').textContent).toBe(
+        'en0 dropped. 3 chunks moved to Ethernet and en9 in 0.4 s, no pause.'
+      )
+      expect(container.querySelector('[data-handover-path]')).toBeNull()
+    })
+
+    it('goes once HANDOVER_SHOWN_MS have passed, and an old one never shows', () => {
+      vi.useFakeTimers()
+      try {
+        const { rerender } = render(<Confluence lanes={dropped} handover={handover()} />)
+        measure(600)
+        expect(screen.getByRole('status')).toBeTruthy()
+        act(() => vi.advanceTimersByTime(HANDOVER_SHOWN_MS))
+        expect(screen.queryByRole('status')).toBeNull()
+        expect(screen.getByText(/your fastest network/)).toBeTruthy()
+        rerender(
+          <Confluence
+            lanes={dropped}
+            handover={handover({ at: Date.now() - HANDOVER_SHOWN_MS - 1 })}
+          />
+        )
+        expect(screen.queryByRole('status')).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 })

@@ -90,6 +90,11 @@ export function LiveNetworks({ download }: { download: DownloadState }): React.J
           visual={networkVisual(group.id, group.kind, group.label)}
           share={shareOf(group.bytesDownloaded, carried)}
           running={download.status === 'downloading'}
+          handedOver={
+            download.kind === 'http' &&
+            download.handover?.from === group.id &&
+            (group.status === 'offline' || group.status === 'unreachable')
+          }
           blocks={download.kind === 'torrent' ? undefined : download.blocks}
           usenet={download.kind === 'nzb'}
           onSwitch={(enabled) =>
@@ -106,6 +111,7 @@ function LiveNetwork({
   visual,
   share,
   running,
+  handedOver = false,
   blocks,
   usenet,
   onSwitch
@@ -114,6 +120,8 @@ function LiveNetwork({
   visual: NetworkVisual
   share: string
   running: boolean
+  /** It dropped mid-download and the others took its blocks over (ADR-0083). */
+  handedOver?: boolean
   blocks?: Block[]
   usenet: boolean
   onSwitch: (enabled: boolean) => void
@@ -157,9 +165,14 @@ function LiveNetwork({
                   render={
                     <span
                       tabIndex={group.error ? 0 : undefined}
-                      className={cn('rounded-sm outline-none', failed && 'text-destructive')}
+                      className={cn(
+                        'rounded-sm outline-none',
+                        (failed || handedOver) && 'text-destructive'
+                      )}
                     >
-                      {networkStatusText(group.status, group.transfer)}
+                      {handedOver
+                        ? 'Dropped, its streams moved to the others'
+                        : networkStatusText(group.status, group.transfer)}
                     </span>
                   }
                 />

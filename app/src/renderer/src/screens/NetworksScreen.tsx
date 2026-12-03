@@ -1,3 +1,4 @@
+import { handoverMoved } from '@shared/handover'
 import { roleOf } from '@shared/networkRoles'
 import type { NetworkInterfaceKind } from '@shared/types'
 import { cn } from 'cn'
@@ -26,7 +27,7 @@ import { SpeedTestView } from '../components/speedTest/SpeedTestView'
 import { Button } from '../components/ui/button'
 import { useFormatSpeedLimit } from '../hooks/useFormatSpeed'
 import { useNetworkUsage } from '../hooks/useNetworks'
-import { useNetworkVisuals } from '../hooks/useNetworkVisuals'
+import { useNetworkName, useNetworkVisuals } from '../hooks/useNetworkVisuals'
 import { useAppStore } from '../store/useAppStore'
 import {
   combinedHistory,
@@ -361,6 +362,7 @@ function NetworkLine({
 function Dropouts(): React.JSX.Element | null {
   const events = useAppStore((store) => store.networkEvents)
   const networkVisual = useNetworkVisuals()
+  const networkName = useNetworkName()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
@@ -403,7 +405,15 @@ function Dropouts(): React.JSX.Element | null {
                           : `came back after ${formatDowntime(event.downForMs ?? 0)}`}
                       </span>
                     ) : (
-                      <span className="text-destructive">dropped</span>
+                      <>
+                        <span className="text-destructive">dropped</span>
+                        {/* What the networks left took over, mid-download (ADR-0083). */}
+                        {event.handover && (
+                          <span className="text-ink-2">
+                            . {handoverMoved(event.handover, event.handover.to.map(networkName))}
+                          </span>
+                        )}
+                      </>
                     )}
                   </span>
                   <span className="shrink-0 text-[12px] text-ink-3">

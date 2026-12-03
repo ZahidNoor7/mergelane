@@ -7,6 +7,12 @@ All notable changes to Mergelane are recorded here. The format follows
 
 ### Added
 
+- **When a network drops mid-download, the others take over its part at once.** The pieces it was fetching go
+  straight to the networks still connected, which also open its connections, so the download carries on without a
+  pause. A network that stays connected but stops getting anything through is noticed within a couple of seconds
+  instead of up to 20. The speed diagram shows the pieces moving across for a few seconds, with how many moved and how
+  fast, and the list of recent network dropouts keeps it.
+
 - **History: every download you've started, in one place.** A new History place in the sidebar lists every download,
   including ones you removed from the list or stopped, says when a file was moved or deleted, and downloads anything
   again from its link. Search by name, site or link, and show only what's on disk, out of the list or missing. It

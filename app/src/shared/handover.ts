@@ -106,3 +106,17 @@ export function handoverNote(fromName: string, handover: Handover): string {
 export function handoverMoved(handover: Handover, toNames: readonly string[]): string {
   return `${chunksText(handover.chunks)} moved to ${namesText(toNames)} in ${secondsText(handover.ms)}, no pause`
 }
+
+/** What the merge diagram shows across downloads: the latest drop still worth showing, every
+ * download's handover from that network as one. Undefined when none is. */
+export function latestHandover(
+  handovers: readonly (Handover | undefined)[],
+  now: number
+): Handover | undefined {
+  const shown = handovers.filter((handover): handover is Handover => handoverShown(handover, now))
+  if (shown.length === 0) return undefined
+  const latest = shown.reduce((a, b) => (b.at > a.at ? b : a))
+  return shown
+    .filter((handover) => handover.from === latest.from)
+    .reduce<Handover | undefined>((merged, handover) => mergeHandovers(merged, handover), undefined)
+}

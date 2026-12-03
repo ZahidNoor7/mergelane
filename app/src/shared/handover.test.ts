@@ -6,6 +6,7 @@ import {
   handoverNote,
   handoverShown,
   HandoverTracker,
+  latestHandover,
   mergeHandovers,
   namesText,
   type Handover
@@ -110,5 +111,29 @@ describe('the words', () => {
     expect(handoverMoved({ ...handover, chunks: 1, ms: 1250 }, ['A', 'B'])).toBe(
       '1 chunk moved to A and B in 1.3 s, no pause'
     )
+  })
+})
+
+describe('latestHandover', () => {
+  const at = (from: string, ms: number, chunks = 1): Handover => ({
+    from,
+    to: ['en7'],
+    chunks,
+    ms: 100,
+    at: AT + ms
+  })
+
+  it('is the latest drop still shown, every download’s from it together', () => {
+    const shown = latestHandover(
+      [undefined, at('en0', 0, 2), at('en5', 300), at('en5', 500, 3)],
+      AT + 1000
+    )
+    expect(shown).toEqual({ from: 'en5', to: ['en7'], chunks: 4, ms: 100, at: AT + 300 })
+  })
+
+  it('leaves out what is no longer shown', () => {
+    expect(latestHandover([at('en0', 0)], AT + HANDOVER_SHOWN_MS)).toBeUndefined()
+    expect(latestHandover([], AT)).toBeUndefined()
+    expect(latestHandover([at('en0', 0), at('en5', -HANDOVER_SHOWN_MS)], AT + 10)?.from).toBe('en0')
   })
 })

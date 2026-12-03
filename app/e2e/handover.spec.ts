@@ -44,6 +44,15 @@ test.describe('hot-swap handover @smoke', () => {
     await mergelane.waitUntil((state) => (network(state, 'b')?.bytesDownloaded ?? 0) > 0)
 
     await setNetworks(mergelane, { a: NETWORKS['a'] })
+    // No pause: from the drop on, every second brings bytes in.
+    const flowing = (async () => {
+      const readings: number[] = []
+      for (let tick = 0; tick <= 6; tick++) {
+        readings.push((await mergelane.currentHttp())!.bytesDownloaded)
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      }
+      return readings
+    })()
     const state = await mergelane.waitUntil((entry) => handedOver(entry) !== undefined)
     const handover = handedOver(state)!
     expect(handover.from).toBe('b')
@@ -51,6 +60,17 @@ test.describe('hot-swap handover @smoke', () => {
     expect(handover.chunks).toBeGreaterThan(0)
     expect(handover.ms, 'no pause worth the name').toBeLessThan(1000)
     expect(state.status).toBe('downloading')
+    // The merge diagram says so, in place of the gain, for a few seconds.
+    await expect(
+      mergelane.page.getByRole('status').filter({ hasText: 'handed over' }).first()
+    ).toHaveText(/dropped: \d+ chunks? handed over in \d\.\d s, no pause\./)
+
+    const readings = await flowing
+    for (let tick = 2; tick < readings.length; tick++) {
+      expect(readings[tick], `bytes in the second before reading ${tick}`).toBeGreaterThan(
+        readings[tick - 2]
+      )
+    }
 
     const done = await mergelane.waitForHttpStatus('completed')
     expect(done.handover).toEqual(handover)

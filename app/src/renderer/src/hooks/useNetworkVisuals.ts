@@ -51,3 +51,29 @@ export function useNetworkVisuals(): ResolveNetworkVisual {
       resolveNetworkVisual(kind, osName, preferences[id], colors.get(id) ?? 'teal')
   }, [known, preferences, theme, dark])
 }
+
+/** Every known network's kind and system name, as JSON (see knownNetworks). */
+function namedNetworks(store: ReturnType<typeof useAppStore.getState>): string {
+  const networks = new Map<string, [NetworkInterfaceKind, string]>()
+  for (const iface of store.interfaces) networks.set(iface.id, [iface.kind, iface.displayName])
+  for (const download of Object.values(store.downloads)) {
+    for (const network of download.networks) {
+      if (!networks.has(network.id)) networks.set(network.id, [network.kind, network.label])
+    }
+  }
+  return JSON.stringify([...networks])
+}
+
+/** A network's name as every screen shows it, from its id alone: one that has gone since is named
+ * as a download that used it saw it, and one nobody knows by its id. */
+export function useNetworkName(): (id: string) => string {
+  const networkVisual = useNetworkVisuals()
+  const named = useAppStore(namedNetworks)
+  return useMemo(() => {
+    const networks = new Map<string, [NetworkInterfaceKind, string]>(JSON.parse(named))
+    return (id) => {
+      const [kind, osName] = networks.get(id) ?? ['other', id]
+      return networkVisual(id, kind, osName).name
+    }
+  }, [named, networkVisual])
+}

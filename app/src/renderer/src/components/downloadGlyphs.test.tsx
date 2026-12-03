@@ -122,8 +122,36 @@ describe('useMergeLanes', () => {
     expect(progress).toBe('1 downloading, about 2s left')
   })
 
+  it('gives the latest network that dropped mid-download, every download’s handover from it together', () => {
+    const handover = (from: string, at: number, chunks: number): unknown => ({
+      from,
+      to: ['en0'],
+      chunks,
+      ms: 200,
+      at
+    })
+    useAppStore.setState({
+      interfaces: [iface('en0', 'Wi-Fi')],
+      downloads: {
+        a: item({ id: 'a', handover: handover('en5', 1000, 2) }),
+        b: item({ id: 'b', handover: handover('en5', 1200, 3) }),
+        c: item({ id: 'c', handover: handover('en7', 900, 1) }),
+        d: item({ id: 'd' })
+      }
+    })
+    const { result } = renderHook(() => useMergeLanes())
+    expect(result.current.handover).toEqual({
+      from: 'en5',
+      to: ['en0'],
+      chunks: 5,
+      ms: 200,
+      at: 1000
+    })
+  })
+
   it('says nothing is downloading when nothing runs', () => {
     const { result } = renderHook(() => useMergeLanes())
+    expect(result.current.handover).toBeUndefined()
     expect(result.current.progress).toBe('Nothing downloading')
     expect(screen.queryByText('Idle')).toBeNull()
   })

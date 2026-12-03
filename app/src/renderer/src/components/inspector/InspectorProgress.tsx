@@ -192,6 +192,7 @@ export function InspectorProgress({ download }: { download: DownloadState }): Re
                 : 'Idle'
         }))}
         total={isPaused ? 0 : download.speedBytesPerSec}
+        handover={download.kind === 'http' ? download.handover : undefined}
         labelNote={
           running &&
           download.kind === 'http' &&

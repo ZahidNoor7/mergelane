@@ -1,0 +1,58 @@
+1
+00:00:00,300 --> 00:00:06,600
+Every connection. One lane.
+
+2
+00:00:07,300 --> 00:00:15,600
+Three ways online. Your downloads use one.
+
+3
+00:00:16,300 --> 00:00:27,600
+Mergelane
+The download manager that uses all of them, at once.
+
+4
+00:00:28,300 --> 00:00:35,600
+Every network fetches its share.
+Each file is split into chunks, coloured by the network that brought them.
+
+5
+00:00:36,300 --> 00:00:43,600
+Lose a network. Keep the download.
+The others carry on. When it comes back, it joins in.
+
+6
+00:00:44,300 --> 00:00:50,600
+Your phone’s data, on your terms.
+Choose which network carries what. Set speed and data limits for each.
+
+7
+00:00:51,300 --> 00:00:58,600
+Links, torrents, video.
+HLS and DASH, YouTube via yt-dlp, Usenet. Queued, scheduled, resumed.
+
+8
+00:00:59,300 --> 00:01:04,600
+One click in your browser.
+Chrome, Edge and Firefox. Ads and trackers blocked, with uBO Lite built in.
+
+9
+00:01:05,300 --> 00:01:12,600
+Other apps, too.
+System merge spreads other apps’ connections over every network. It steps aside for your VPN.
+
+10
+00:01:13,300 --> 00:01:20,600
+Measure what you really get.
+Test each network, or all of them together.
+
+11
+00:01:21,300 --> 00:01:28,600
+Quiet. Native. Yours.
+Seven themes, light and dark. Speed in the menu bar.
+
+12
+00:01:29,300 --> 00:01:37,600
+Mergelane
+Free and open source.
+No account. No servers. No telemetry.

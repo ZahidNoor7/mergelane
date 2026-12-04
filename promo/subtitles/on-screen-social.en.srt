@@ -1,0 +1,19 @@
+1
+00:00:00,300 --> 00:00:05,600
+Every connection. One lane.
+
+2
+00:00:06,300 --> 00:00:15,600
+Mergelane
+The download manager that uses all of them, at once.
+
+3
+00:00:16,300 --> 00:00:22,600
+Lose a network. Keep the download.
+The others carry on. When it comes back, it joins in.
+
+4
+00:00:23,300 --> 00:00:29,600
+Mergelane
+Free and open source.
+No account. No servers. No telemetry.

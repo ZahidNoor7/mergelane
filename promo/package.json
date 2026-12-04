@@ -1,0 +1,41 @@
+{
+  "name": "mergelane-promo",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Mergelane's promotional video, made with Remotion",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "capture": "env -u ELECTRON_RUN_AS_NODE playwright test --config capture/playwright.config.ts",
+    "audio": "node audio/build.ts",
+    "subtitles": "node scripts/subtitles.ts",
+    "still": "remotion still src/index.ts",
+    "render:draft": "remotion render src/index.ts Promo-16x9 out/draft-1080p.mp4 --crf=20 --audio-codec=aac",
+    "render:4k": "remotion render src/index.ts Promo-16x9 out/mergelane-promo-4k.mp4 --scale=2 --crf=16 --audio-codec=aac --audio-bitrate=320k",
+    "render:vertical": "remotion render src/index.ts Promo-9x16 out/mergelane-promo-9x16.mp4 --crf=17 --audio-codec=aac --audio-bitrate=320k",
+    "render:square": "remotion render src/index.ts Promo-1x1 out/mergelane-promo-1x1.mp4 --crf=17 --audio-codec=aac --audio-bitrate=320k",
+    "render:teaser": "remotion render src/index.ts Teaser-16x9 out/mergelane-teaser-15s-1080p.mp4 --crf=17 --audio-codec=aac --audio-bitrate=320k",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "render:all": "npm run render:4k && npm run render:1080p && npm run render:vertical && npm run render:square && npm run render:teaser",
+    "render:1080p": "remotion render src/index.ts Promo-16x9 out/mergelane-promo-1080p.mp4 --crf=17 --audio-codec=aac --audio-bitrate=320k"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.543",
+    "@remotion/fonts": "4.0.543",
+    "@remotion/transitions": "4.0.543",
+    "react": "19.2.1",
+    "react-dom": "19.2.1",
+    "remotion": "4.0.543"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "22.19.1",
+    "@types/react": "19.2.7",
+    "@vitest/coverage-v8": "5.1.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.0"
+  }
+}

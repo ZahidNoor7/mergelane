@@ -1,0 +1,47 @@
+1
+00:00:00,400 --> 00:00:06,700
+Your Mac has more internet than it uses.
+
+2
+00:00:07,400 --> 00:00:15,700
+Wi-Fi. Ethernet. Your phone. But every download takes just one road.
+
+3
+00:00:16,400 --> 00:00:27,700
+Mergelane uses every connection, at the same time.
+
+4
+00:00:28,400 --> 00:00:35,700
+Each file is split into pieces, and every network brings back its share.
+
+5
+00:00:36,400 --> 00:00:43,700
+Lose a network, and the rest carry on. Bring it back, and it joins in.
+
+6
+00:00:44,400 --> 00:00:50,700
+Choose which network carries what, and set limits for each.
+
+7
+00:00:51,400 --> 00:00:58,700
+Links, torrents, video. Queued, scheduled, resumed.
+
+8
+00:00:59,400 --> 00:01:04,700
+One click in your browser, with ads and trackers blocked.
+
+9
+00:01:05,400 --> 00:01:12,700
+Turn on System merge, and other apps use every network too.
+
+10
+00:01:13,400 --> 00:01:20,700
+Test each network, and all of them together.
+
+11
+00:01:21,400 --> 00:01:28,700
+It feels at home on your Mac.
+
+12
+00:01:29,400 --> 00:01:37,700
+Mergelane. Free, and open source.

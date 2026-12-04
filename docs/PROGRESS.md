@@ -38,6 +38,27 @@ Last updated: 2026-11-11
   - System merge UI e2e: 3 tests;
   - full smoke suite: 171 passed.
 
+### Promotional video (2026-11-14, branch `promo-video`, worktree `../mergelane-promo`)
+
+- **Done (ADR-0065):** a 98-second promotional film in `promo/`, made with Remotion 4.0.543. It is built from the
+  real app's screens, captured from the development build with the e2e switches, demo networks and demo
+  downloads. The cuts are text-led with an original score generated in code. Plan, storyboard and narration are
+  in `promo/docs/PLAN.md`; editing and re-rendering are in `promo/README.md`.
+- **Output** (`promo/out/`, ignored by git), all checked with ffprobe and EBU R128:
+  - 4K master: 3840 × 2160, 30 fps, H.264 with AAC 48 kHz, 37 MB, −13.9 LUFS;
+  - 1080p copy;
+  - 9:16 and 1:1 social cuts of 30 s each, at −14.0 LUFS;
+  - a 15 s teaser.
+- **Subtitles** (`promo/subtitles/`): the on-screen words for each cut, and the narration for a later voice-over.
+- **Tests:** Vitest, 34 passed, covering the timeline, the Confluence geometry, the camera, motion, the
+  synthesiser, the score and the subtitles. Line coverage is 98.9% overall and at least 93.6% per file. The
+  Remotion components are checked by rendered stills and a frame-by-frame review of the draft.
+- **Not changed:** nothing in `app/`, `daemon/`, `shared/` or `extension/`.
+- **Next:**
+  - the owner watches the cuts;
+  - optionally, a recorded voice-over on the narration track;
+  - decide whether `promo/public/captures` (26 MB of PNG) is committed or re-captured on demand.
+
 ### Connection speed test (2026-11-14, branch `speed-test`)
 
 - **Done (ADR-0064):** Networks › Test speed. Each network on its own, all together (the real total of every

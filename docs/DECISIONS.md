@@ -1915,3 +1915,47 @@ network by default (ADR-0048).
   against the local server, with downloads held and released, and a quit mid-test),
   `e2e/daemonApi.spec.ts` (3 more for the helper reads), and the view's Vitest specs. Nothing in the suite contacts
   Cloudflare.
+
+## ADR-0065: The promotional video is made with Remotion, in its own folder
+
+**Status:** accepted by the owner, 2026-11-14 (plan approved in chat: text-led cut with no voice, an original
+score generated in code, video shown in general terms with no third-party logos, and the GitHub repository as the
+link).
+
+### Context
+
+The owner asked for a premium promotional video for Mergelane, built from the real app and never showing a feature
+that isn't built. The video needs exact timing, several shapes (16:9, 9:16, 1:1) and a 4K master, and it must not
+change the app, its dependencies or its configuration.
+
+### Decision
+
+- **Where:** everything lives in `promo/`, on the `promo-video` branch, with its own `package.json`. Nothing in
+  `app/`, `daemon/`, `shared/` or `extension/` changes.
+- **Tool:** Remotion 4.0.543 (React compositions rendered to H.264), pinned exactly. Remotion is source-available,
+  not open source. Its licence is free for individuals and for organisations of up to three people, and for
+  commercial use by them (remotion.dev/license and its FAQ, read 2026-11-14). Anyone re-rendering the video must
+  qualify for that free licence or buy a company licence. The rendered video is ours.
+- **Real screens:** `promo/capture/` drives the development build of the app with Playwright, using only the e2e
+  test switches (`app/src/main/testKnobs.ts`):
+  - three demo networks (`MERGELANE_E2E_INTERFACES`);
+  - a demo helper on a socket in `/tmp`, removed after the run;
+  - a home folder and user data in a scratch folder.
+
+  Download states are sent to the window on the channel the main process uses, so the real components draw them.
+  There is no root, no route change, no internet traffic, and nothing is written to `~/Downloads`. The video labels
+  these shots "Demo with simulated networks".
+- **Honest limits on screen:**
+  - combined speed needs separate internet connections;
+  - one connection always uses one network;
+  - Windows is a preview.
+
+  Planned features (Safari, signing, the App Store) are not shown. No third-party logos appear; YouTube is named
+  only as "YouTube via yt-dlp".
+- **Sound:** an original score and sound effects synthesised in `promo/audio/` (MIT, no samples), normalised to
+  −14 LUFS. There is no voice-over; the narration script and SRT files are ready for one.
+
+### Consequences
+
+- Rendered videos are build output (`promo/out/`, ignored by git) and attach to a release or the README by hand.
+- Re-capturing needs the main checkout's development build (`app/out`, `app/node_modules`).

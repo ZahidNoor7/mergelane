@@ -5,6 +5,8 @@ All notable changes to Mergelane are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
 ### Changed
 
 - **System merge is on by default.** Once Mergelane's helper is installed, Mergelane turns System merge on each time
@@ -12,14 +14,18 @@ All notable changes to Mergelane are recorded here. The format follows
   why.
 - **A simpler Dashboard.** System merge's controls and the notes on combined speed are no longer on the Dashboard.
   They are under Networks, which now lists all four notes.
+- **Choosing a torrent's files is quicker.** The list shows each folder inside the torrent with its own tick, says how
+  many files are chosen and their size as you go, and has a Videos only button. A download's details say that pieces
+  shared with a skipped file are still fetched.
 
 ### Added
 
 - **When a network drops mid-download, the others take over its part at once.** The pieces it was fetching go
   straight to the networks still connected, which also open its connections, so the download carries on without a
   pause. A network that stays connected but stops getting anything through is noticed within a couple of seconds
-  instead of up to 20, or at once when System merge's helper finds it can't reach the internet. The speed diagram shows the pieces moving across for a few seconds, with how many moved and how
-  fast, and the list of recent network dropouts keeps it.
+  instead of up to 20, or at once when System merge's helper finds it can't reach the internet. The speed diagram
+  shows the pieces moving across for a few seconds, with how many moved and how fast, and the list of recent network
+  dropouts keeps it.
 
 - **History: every download you've started, in one place.** A new History place in the sidebar lists every download,
   including ones you removed from the list or stopped, says when a file was moved or deleted, and downloads anything
@@ -43,8 +49,9 @@ All notable changes to Mergelane are recorded here. The format follows
 - **Downloads survive crashes, force quits and power cuts with seconds lost, not minutes.** Progress is saved every
   2 seconds, and each save is flushed to the drive before it counts. Downloads that were running when Mergelane
   quit, or crashed, carry on by themselves the next time it opens, from their last save; ones you paused stay
-  paused. After a crash, a note at the top of Downloads says how many came back and how much is fetched again. A download's details show when its progress was
-  last saved, and Settings › Downloads › "If something goes wrong" says it is always on.
+  paused. After a crash, a note at the top of Downloads says how many came back and how much is fetched again. A
+  download's details show when its progress was last saved, and Settings › Downloads › "If something goes wrong"
+  says it is always on.
 - **A link that stops working no longer fails the download.** When a signed link expires mid-download, the download
   stops at once where it got to and asks for a fresh link. Paste one in its details, or click the download again in
   your browser, and it carries on from where it stopped, once Mergelane has checked it is the same file. A link to
@@ -52,12 +59,6 @@ All notable changes to Mergelane are recorded here. The format follows
 - **When the queue finishes, your Mac can sleep or shut down.** Choose it in Settings › General › "When the queue
   finishes". A 60-second countdown comes first, which you can cancel, and apps with unsaved work can still stop a
   shutdown. Keeping the Mac awake while downloading is now a setting there too (on by default).
-
-### Changed
-
-- **Choosing a torrent's files is quicker.** The list shows each folder inside the torrent with its own tick, says how
-  many files are chosen and their size as you go, and has a Videos only button. A download's details say that pieces
-  shared with a skipped file are still fetched.
 
 ## [0.7.0] - 2026-11-24
 

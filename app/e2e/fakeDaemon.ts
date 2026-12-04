@@ -5,7 +5,8 @@ import {
   isSetAutoResumeParams,
   isSetStickySitesParams,
   PROTOCOL_VERSION,
-  type ErrorCode
+  type ErrorCode,
+  type LinkInfo
 } from '../../shared/daemon-api'
 
 /** One entry of the fake's `events` answer (shared/daemon-api.ts). */
@@ -62,6 +63,8 @@ export interface FakeDaemon {
   limitMbps?: number
   /** What `stats` reports for each link, instead of its one busy feth10. */
   traffic?: FakeLinkStats[]
+  /** What `links` reports, instead of feth10 up and feth20 down. */
+  links?: LinkInfo[]
   close: () => Promise<void>
 }
 
@@ -165,7 +168,7 @@ export async function startFakeDaemon(): Promise<FakeDaemon> {
             break
           case 'links':
             line = ok({
-              links: [
+              links: fake.links ?? [
                 { name: 'feth10', index: 12, ipv4: '10.77.1.2', up: true, state: 'up' },
                 {
                   name: 'feth20',

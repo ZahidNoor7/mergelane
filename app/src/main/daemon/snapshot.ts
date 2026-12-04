@@ -310,6 +310,24 @@ export async function readSystemTraffic(context: SnapshotContext): Promise<Syste
   }
 }
 
+/** Each link's state as the helper's probes see it, while System merge is on: for downloads to
+ * hand a link it finds down over at once (ADR-0083, follow-up). Null while merging is off or turning
+ * on, without a helper, and whenever the helper can't be asked. */
+export async function readLinkStates(
+  context: SnapshotContext
+): Promise<{ name: string; state: string }[] | null> {
+  if (!context.installed) return null
+  const ask = { ...socket(context), timeoutMs: MENU_BAR_TIMEOUT_MS }
+  try {
+    const { state } = await callDaemon('status', undefined, ask)
+    if (state !== 'on') return null
+    const { links } = await callDaemon('links', undefined, ask)
+    return links.map((link) => ({ name: link.name, state: link.state }))
+  } catch {
+    return null
+  }
+}
+
 /** Each network's traffic now, by its device name, from the helper's counters: system merge's own,
  * and everything on the interface. Null when the helper can't be asked. */
 export async function readTraffic(

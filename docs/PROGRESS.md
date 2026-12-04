@@ -38,6 +38,15 @@ Last updated: 2026-11-11
   - System merge UI e2e: 3 tests;
   - full smoke suite: 171 passed.
 
+### New features, Phase 3: handover follow-ups (2026-12-04, branch `handover-followups`, on `reports`)
+
+- **Done (ADR-0083 follow-up):** while System merge is on and something downloads, a link the helper reports `down`
+  is handed over at once, as a quiet network is. A fast-check property (1000 runs) drops and brings back networks in
+  random orders and checks the handover rules.
+- Tests: new cases in `handover.test.ts`, `daemonApi.spec.ts`, `scheduler.spec.ts`; one new e2e test in
+  `handover.spec.ts`.
+- Owner's manual check (unplug the iPhone, leave Wi-Fi range) still to do.
+
 ### New features, Phase 3: Reports (2026-12-03, branch `reports`, on `handover`)
 
 - **Done (ADR-0084, plan feature 8):** the Dashboard's Reports (7 days, 30 days, 12 weeks; time saved, downloaded,
@@ -59,8 +68,8 @@ Last updated: 2026-11-11
 - Tests: new `handover.test.ts` (unit), `handover.spec.ts` (3 e2e tests); new cases in `scheduler.spec.ts`,
   `concurrency.spec.ts`, `networkActivity.test.ts`, `Confluence.test.tsx`, `inspector.test.tsx`,
   `NetworksScreen.test.tsx`, `downloadGlyphs.test.tsx`.
-- Not done, follow-ups: the system-merge helper's `down` link state as a drop; a fast-check property over drop and
-  return sequences. Owner's manual check (unplug the iPhone, leave Wi-Fi range) still to do.
+- Follow-ups (the helper's `down` link state as a drop; a fast-check property over drop and return sequences) are
+  done on `handover-followups`. Owner's manual check (unplug the iPhone, leave Wi-Fi range) still to do.
 
 ### New features, Phase 2: daily usage recording (2026-11-26, branch `usage-recording`, on `duplicates`)
 

@@ -120,3 +120,52 @@ export function latestHandover(
     .filter((handover) => handover.from === latest.from)
     .reduce<Handover | undefined>((merged, handover) => mergeHandovers(merged, handover), undefined)
 }
+
+/** The links the system-merge helper has just found down (ADR-0083, follow-up): its probes say the
+ * internet is not reachable through them, where before they weren't down, or weren't known. A
+ * download's network of that name has dropped even though its interface is still there. */
+export function linksNewlyDown(
+  before: ReadonlyMap<string, string>,
+  links: readonly { name: string; state: string }[]
+): string[] {
+  return links
+    .filter((link) => link.state === 'down' && before.get(link.name) !== 'down')
+    .map((link) => link.name)
+}
+
+// The system-merge helper probes each link while System merge is on and says when one can't reach
+// the internet (state `down`), sometimes before a download's own requests there go quiet. Read once
+// a second while something downloads; a link newly down is handed to the downloads as a drop
+// (ADR-0083, follow-up). Nothing is read while nothing downloads.
+
+export class HelperLinkWatch {
+  private states = new Map<string, string>()
+  private reading = false
+
+  constructor(
+    private readonly read: () => Promise<readonly { name: string; state: string }[] | null>,
+    private readonly busy: () => boolean,
+    private readonly linksDown: (names: string[]) => void
+  ) {}
+
+  /** One look. A look still waiting on the helper is not doubled. */
+  async tick(): Promise<void> {
+    if (this.reading || !this.busy()) return
+    this.reading = true
+    try {
+      const links = await this.read()
+      // Merging off, or no helper to ask: nothing is known, so a link found down later is new.
+      if (!links) {
+        this.states.clear()
+        return
+      }
+      const down = linksNewlyDown(this.states, links)
+      this.states = new Map(links.map((link) => [link.name, link.state]))
+      if (down.length > 0) this.linksDown(down)
+    } catch (error) {
+      console.error('[mergelane] reading the helper’s links failed', error)
+    } finally {
+      this.reading = false
+    }
+  }
+}

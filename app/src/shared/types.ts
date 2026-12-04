@@ -728,6 +728,9 @@ export interface AppSettings {
   /** The Monday ('YYYY-MM-DD') whose summary was last sent, or was counted as sent when the summary
    * was turned on after that Monday's 09:00, so the first one waits for the next Monday. */
   weeklyReportSent?: string
+  /** Only ever saved as true: the user switched System merge off, so it isn't turned on by itself
+   * at launch or after the helper is installed (ADR-0086). */
+  systemMergeOff?: true
   /** Only ever saved as false: Mergelane checks for updates once a day unless turned off. */
   updateAutoCheck?: boolean
   /** Only ever saved as 'beta': Stable is the default. */

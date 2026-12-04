@@ -115,6 +115,8 @@ test.describe('On this Mac @smoke', () => {
     const title = async (): Promise<string | undefined> =>
       (await recorded(mergelane)).menuBar?.title
     try {
+      // Switched off by the user, so it isn't turned on at launch (ADR-0086).
+      await mergelane.api.updateSettings({ systemMergeOff: true })
       await mergelane.relaunch({
         MERGELANE_E2E_DAEMON_SOCKET: fake.path,
         MERGELANE_E2E_DAEMON_INSTALLED: '1'

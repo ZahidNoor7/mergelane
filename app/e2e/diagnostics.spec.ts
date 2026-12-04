@@ -141,7 +141,8 @@ test('Save Diagnostics… writes a redacted zip where the user chose, from Setti
     await mergelane.evaluateMain(() => process.versions.electron, null)
   )
   expect(report.system).toMatchObject({ platform: 'darwin', arch: process.arch })
-  expect(report.helper).toMatchObject({ installed: true, reachable: true, state: 'off' })
+  // On by default (ADR-0086): the app turned merging on at launch.
+  expect(report.helper).toMatchObject({ installed: true, reachable: true, state: 'on' })
   expect(report.networks.map((network: { id: string }) => network.id)).toEqual(
     Object.keys(NETWORKS)
   )

@@ -173,6 +173,8 @@ test.describe('The notification area on Windows @smoke', () => {
   }) => {
     const fake = await startFakeDaemon()
     try {
+      // Switched off by the user before, so it isn't turned on at launch (ADR-0086).
+      await mergelane.api.updateSettings({ systemMergeOff: true })
       await asWindows(mergelane, fake)
       expect(await menu(mergelane)).toEqual([
         'Open Mergelane',

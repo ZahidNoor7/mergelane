@@ -38,7 +38,12 @@ import {
 import { openedAtLogin } from './loginItem'
 import { applyMenuBarSettings, startMenuBar, statusItemShown } from './menuBar'
 import { windowsShell } from './notificationArea'
-import { setSystemMerge, systemMergeLinkTraffic, systemMergeSnapshot } from './daemon/daemon'
+import {
+  setSystemMerge,
+  systemMergeAtLaunch,
+  systemMergeLinkTraffic,
+  systemMergeSnapshot
+} from './daemon/daemon'
 import { startMenuBarPanel } from './menuBarPanel'
 import { IpcChannels } from '../shared/ipc-channels'
 import { speedBesideIcon } from '../shared/menuBarPanel'
@@ -293,6 +298,8 @@ app.whenReady().then(async () => {
   })
 
   downloadManager = registerIpcHandlers(() => mainWindow, showPlace)
+  // System merge is on by default whenever the helper is installed (ADR-0086).
+  void systemMergeAtLaunch()
   void startBridge({
     manager: downloadManager,
     offer: (link) => offerLink(link, ensureWindow())

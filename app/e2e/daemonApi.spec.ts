@@ -32,6 +32,7 @@ import {
   switchAutoResume,
   switchMerge,
   switchStickySites,
+  turnOnByDefault,
   versionMismatch,
   type SnapshotContext
 } from '../src/main/daemon/snapshot'
@@ -722,6 +723,24 @@ test.describe('what the speed test reads from the helper @smoke', () => {
     expect(await readSpeedTestState(gone)).toBeNull()
     expect(await readTraffic(gone)).toBeNull()
     expect(await readLinkStates(gone)).toBeNull()
+  })
+
+  test('on by default: turns merging on only when it is off and the user didn’t switch it off', async () => {
+    await withFake(async (fake, context) => {
+      expect(await turnOnByDefault(context, true)).toBe(false)
+      expect(await turnOnByDefault({ ...context, installed: false }, false)).toBe(false)
+      expect(fake.requests.some((r) => r.method === 'enable')).toBe(false)
+      expect(await turnOnByDefault(context, false)).toBe(true)
+      expect(fake.state).toBe('on')
+      // Already on: nothing asked.
+      fake.requests.length = 0
+      expect(await turnOnByDefault(context, false)).toBe(false)
+      expect(fake.requests.some((r) => r.method === 'enable')).toBe(false)
+      // A refusal is left for the helper's own state to say.
+      fake.state = 'off'
+      fake.refuse = { enable: { code: 'VPN_ACTIVE', message: 'Another VPN (utun4) is on.' } }
+      expect(await turnOnByDefault(context, false)).toBe(false)
+    })
   })
 
   test('each link’s state, only while merging is on, nothing when refused', async () => {

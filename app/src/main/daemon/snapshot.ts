@@ -226,6 +226,26 @@ export async function mergeIsOn(context: SnapshotContext): Promise<boolean> {
   }
 }
 
+/** System merge is on by default (ADR-0086): with the helper installed and answering, merging that
+ * is off is turned on, unless `userOff` says the user switched it off. One try, no retry: a refusal
+ * (another VPN is on, for one) is left for the helper's own state to explain, and a helper that
+ * isn't this app's version is left alone. Whether it asked. */
+export async function turnOnByDefault(
+  context: SnapshotContext,
+  userOff: boolean
+): Promise<boolean> {
+  if (!context.installed || userOff) return false
+  try {
+    const { state, version } = await callDaemon('status', undefined, socket(context))
+    // An out-of-date helper is offered its update first, and left as it is.
+    if (state !== 'off' || versionMismatch(context, version)) return false
+    await callDaemon('enable', undefined, socket(context))
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** After the helper is installed again (an update): waits up to `waitMs` for the new one to answer,
  * then turns merging back on if it was on before. An update stops the old helper cleanly, so the
  * new one starts off and auto-resume doesn't apply (that is for crashes). A refusal is shown. */

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { SystemMergeRemoval, SystemMergeSnapshot } from '../../shared/types'
 import { windowsHelperBinary } from '../../shared/windowsHelper'
+import { loadSettings, saveSettings } from '../settings'
 import { testDaemonInstalled, testKnobs, testRecord } from '../testKnobs'
 import { installCommand } from './installCommand'
 import { removeHelper, simulatedAdminPrompt } from './removal'
@@ -28,6 +29,7 @@ import {
   switchAutoResume,
   switchStickySites,
   switchMerge,
+  turnOnByDefault,
   type SnapshotContext
 } from './snapshot'
 
@@ -128,9 +130,23 @@ export function systemMergeLinkStates(): ReturnType<typeof readLinkStates> {
   return readLinkStates(context())
 }
 
-/** Turns system-wide merging on or off. */
-export function setSystemMerge(on: boolean): Promise<SystemMergeSnapshot> {
+/** Turns system-wide merging on or off, as the user asked: off is remembered, so it isn't turned
+ * back on by itself at the next launch (ADR-0086); on forgets that. */
+export async function setSystemMerge(on: boolean): Promise<SystemMergeSnapshot> {
+  await saveSettings({ systemMergeOff: on ? undefined : true }).catch(() => undefined)
   return switchMerge(context(), on)
+}
+
+/** Whether the user switched System merge off. */
+async function userTurnedOff(): Promise<boolean> {
+  return (await loadSettings()).systemMergeOff === true
+}
+
+/** At launch: System merge is on by default whenever the helper is installed (ADR-0086), so it is
+ * turned on unless the user switched it off. A test run asks only a fake helper. */
+export async function systemMergeAtLaunch(): Promise<boolean> {
+  if (testKnobs.userDataDir && !testKnobs.daemonSocket) return false
+  return turnOnByDefault(context(), await userTurnedOff())
 }
 
 /** Turns "back on after a crash" on or off. */
@@ -151,7 +167,8 @@ export async function installSystemMerge(): Promise<SystemMergeSnapshot> {
     return systemMergeSnapshot('Installing the helper needs the packaged app.')
   }
   const binary = bundledHelper()
-  const wasOn = await mergeIsOn(context())
+  // On by default (ADR-0086): a first install turns merging on too, unless the user switched it off.
+  const wasOn = (await mergeIsOn(context())) || !(await userTurnedOff())
   try {
     if (WINDOWS) await installOnWindows(binary, windowsAdmin())
     else await runAsAdmin(installCommand(binary, process.getuid?.() ?? 0))

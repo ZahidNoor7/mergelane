@@ -73,7 +73,7 @@ report anything that doesn't work there.
   test (speed.cloudflare.com) when you press **Start test**, never on its own. Cloudflare sees your IP address, as any
   website does; Mergelane sends it nothing else. You can point the test at your own server instead.
 
-The app says the same on its Dashboard, under **About combined speed**, next to the speeds it describes.
+The app says the same under **Networks**, in **About combined speed**.
 
 ## Installing
 
@@ -96,7 +96,8 @@ Later versions install from inside the app: **Settings › Updates** downloads t
 it for you to drag into Applications. Each release's `SHA256SUMS` lists the checksums of its files.
 
 System-wide merging needs a small helper (`mergelane-daemon`) that runs as a system service. Mergelane asks for
-your administrator password once to install it. When an app update brings a newer helper, the sidebar says so and
+your administrator password once to install it. Once it is installed, system merge is on: Mergelane turns it on
+each time it starts, unless you switched it off yourself. When an app update brings a newer helper, the sidebar says so and
 **Update…** installs it, with your password again. To remove the helper, with its routes, run
 `sudo /Library/PrivilegedHelperTools/io.github.zahidnoor7.mergelane.daemon uninstall` in Terminal.
 
@@ -118,7 +119,8 @@ The helper can also be driven from Terminal. It is installed as
 | `sudo mergelane-daemon uninstall`          | Removes the helper, its system service and its routes                                         |
 
 After a crash the helper starts with merging off, unless you turned auto-resume on. After a restart of the Mac or
-an update of the helper, merging always starts off, and Mergelane turns it back on if it was on before an update.
+an update of the helper, the helper starts with merging off, and Mergelane turns it on when it starts, unless you
+switched system merge off in the app. While another VPN is on, it stays off and says why.
 
 ## Windows (preview)
 

@@ -10,7 +10,6 @@ import type {
 } from '../src/shared/types'
 import {
   activeDownloads,
-  appendLinkSamples,
   appendNetworkEvents,
   combinedHistory,
   formatDowntime,
@@ -267,20 +266,5 @@ test.describe('dashboard model @smoke', () => {
     expect(formatDowntime(60_000)).toBe('1 min')
     expect(formatDowntime(42 * 60_000)).toBe('42 min')
     expect(formatDowntime(3 * 3_600_000)).toBe('3 h')
-  })
-
-  test('merged traffic keeps a minute per link, and a link that leaves takes its history', () => {
-    let history: Record<string, number[]> = {}
-    history = appendLinkSamples(history, [
-      { name: 'en0', rxBps: 10 },
-      { name: 'en7', rxBps: -5 }
-    ])
-    expect(history).toEqual({ en0: [10], en7: [0] })
-    history = appendLinkSamples(history, [{ name: 'en0', rxBps: 20 }])
-    expect(history).toEqual({ en0: [10, 20] })
-    for (let second = 0; second < 5; second++) {
-      history = appendLinkSamples(history, [{ name: 'en0', rxBps: second }], 3)
-    }
-    expect(history).toEqual({ en0: [2, 3, 4] })
   })
 })

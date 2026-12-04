@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { startFakeDaemon, type FakeDaemon } from './fakeDaemon'
 import type { Locator } from '@playwright/test'
 import { expect, test, type MergelaneApp } from './fixtures'
@@ -26,6 +28,12 @@ async function openSection(
   return mergelane.page.getByRole('region', { name: 'System merge' })
 }
 
+/** As if the user had switched System merge off before: it isn't turned on at the next launch
+ * (ADR-0086), for tests that start from merging off. */
+async function leftOff(mergelane: MergelaneApp): Promise<void> {
+  await mergelane.api.updateSettings({ systemMergeOff: true })
+}
+
 /** Times `seconds` before `now`, taken once so differences between two of them are exact. */
 function before(now: number): (seconds: number) => string {
   return (seconds) => new Date(now - seconds * 1000).toISOString()
@@ -41,9 +49,13 @@ test.describe('System merge @smoke', () => {
     await mergelane.place('Networks')
     const section = page.getByRole('region', { name: 'System merge' })
     const toggle = section.getByRole('switch', { name: 'System merge' })
+    // On by default (ADR-0086): turned on at launch.
+    await expect(toggle).toBeChecked()
+    await toggle.click()
     await expect(toggle).not.toBeChecked()
     await expect(section.getByRole('status')).toHaveText(/^Off\./)
 
+    fake.requests.length = 0
     await toggle.click()
     await expect(toggle).toBeChecked()
     await expect(section.getByRole('status')).toHaveText(/^On\./)
@@ -168,6 +180,7 @@ test.describe('System merge @smoke', () => {
 
   test('the matching helper is not flagged', async ({ mergelane }) => {
     fake.version = '0.2.0'
+    await leftOff(mergelane)
     const section = await openSection(mergelane, { MERGELANE_E2E_APP_VERSION: '0.2.0' })
     await expect(section.getByRole('status')).toHaveText(/^Off\./)
     await expect(section.getByRole('group', { name: /out of date/ })).toHaveCount(0)
@@ -177,6 +190,7 @@ test.describe('System merge @smoke', () => {
     mergelane
   }) => {
     fake.autoResume = true
+    await leftOff(mergelane)
     const section = await openSection(mergelane)
     const autoResume = section.getByRole('switch', { name: 'Turn back on if the helper crashes' })
     await expect(autoResume).toBeChecked()
@@ -202,6 +216,7 @@ test.describe('System merge @smoke', () => {
   test('keeps each site on one network by default, and turns it off and on', async ({
     mergelane
   }) => {
+    await leftOff(mergelane)
     const section = await openSection(mergelane)
     const sticky = section.getByRole('switch', { name: 'Keep each website on one network' })
     await expect(sticky).toBeChecked()
@@ -372,6 +387,7 @@ test.describe('Remove helper @smoke', () => {
   })
 
   test('a failed removal shows the reason', async ({ mergelane }) => {
+    await leftOff(mergelane)
     const section = await openSection(mergelane, {
       MERGELANE_E2E_ADMIN_PROMPT: 'fail:error: launchd: launchctl bootout: Operation not permitted'
     })
@@ -394,5 +410,56 @@ test.describe('Remove helper @smoke', () => {
     )
     expect(await adminCommands(mergelane)).toEqual([])
     expect(fake.requests.some((r) => r.method === 'disable')).toBe(false)
+  })
+})
+
+test.describe('System merge on by default (ADR-0086) @smoke', () => {
+  const settings = async (mergelane: MergelaneApp): Promise<Record<string, unknown>> =>
+    JSON.parse(await readFile(join(mergelane.dirs.userData, 'app-settings.json'), 'utf8'))
+
+  test('turns on at launch with the helper there, and stays off once the user switches it off', async ({
+    mergelane
+  }) => {
+    const section = await openSection(mergelane)
+    const toggle = section.getByRole('switch', { name: 'System merge' })
+    await expect(toggle).toBeChecked()
+    expect(fake.requests.filter((r) => r.method === 'enable')).toHaveLength(1)
+
+    // Switched off by the user: remembered, and not turned on at the next launch.
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+    await expect.poll(async () => (await settings(mergelane)).systemMergeOff).toBe(true)
+    fake.requests.length = 0
+    const again = await openSection(mergelane)
+    await expect(again.getByRole('switch', { name: 'System merge' })).not.toBeChecked()
+    expect(fake.requests.some((r) => r.method === 'enable')).toBe(false)
+
+    // Switched on again: forgotten, so the next launch turns it on.
+    await again.getByRole('switch', { name: 'System merge' }).click()
+    await expect.poll(async () => (await settings(mergelane)).systemMergeOff).toBeUndefined()
+    fake.state = 'off'
+    const third = await openSection(mergelane)
+    await expect(third.getByRole('switch', { name: 'System merge' })).toBeChecked()
+  })
+
+  test('a VPN that refuses it at launch leaves it off, saying why, without asking again', async ({
+    mergelane
+  }) => {
+    fake.refuse = { enable: { code: 'VPN_ACTIVE', message: 'Another VPN (utun4) is on.' } }
+    const section = await openSection(mergelane)
+    await expect(section.getByRole('switch', { name: 'System merge' })).not.toBeChecked()
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    expect(fake.requests.filter((r) => r.method === 'enable')).toHaveLength(1)
+    expect((await settings(mergelane).catch(() => ({}))).systemMergeOff).toBeUndefined()
+  })
+
+  test('without the helper, nothing is asked', async ({ mergelane }) => {
+    await mergelane.relaunch({
+      MERGELANE_E2E_DAEMON_SOCKET: fake.path,
+      MERGELANE_E2E_DAEMON_INSTALLED: '0'
+    })
+    await mergelane.place('Networks')
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    expect(fake.requests.some((r) => r.method === 'enable')).toBe(false)
   })
 })

@@ -2920,3 +2920,64 @@ recommendations.
   - a network that goes quiet without going away (the test server stops answering it): handed over within 4 s of
     going quiet, `unreachable`, and nothing in the log;
   - a network the user switches off: no handover.
+
+## ADR-0084: Reports: 7 days, 30 days and 12 weeks on the Dashboard, a CSV export, and a Monday summary
+
+**Status:** Owner, 2026-12-03: approved Phase 3 of `docs/plans/2026-11-new-features-plan.md` (feature 8) and its
+recommendations.
+
+### Context
+
+- ADR-0082 records, in `mergelane.db`, each local day's bytes per network, the seconds with traffic, the time merging
+  saved (worked out minute by minute, plan D11) and the fastest merged speed, and `usage:report` reads it back. Nothing
+  showed it.
+- The approved prototype (`design-system/mergelane/redesign/prototype-features.html`, `ReportsSection` and
+  `ReportChart`) puts Reports on the Dashboard, before "Mergelane on this Mac", with every range open (plan conflict 1).
+
+### Decision
+
+- **What a report says** (`shared/reports.ts`, pure): for a range ending today, a bar per day (7 and 30 days) or per
+  week starting on Monday (12 weeks: this week and the 11 before it), each split by network; days with nothing are
+  bars of nothing, so the chart keeps the range's shape. Totals: time saved, downloaded, the busiest **day** (in the
+  12-week range too, where the prototype showed the busiest bar: a week is not a day), the fastest merged speed held,
+  each network's share. A network keeps the name and kind its latest row has, so one that is gone still shows. Days
+  are local dates, and day arithmetic goes through local noon, so a 23- or 25-hour day is still one day.
+- **Network colours:** a network no longer connected would get the fallback colour, so two gone networks looked
+  alike. `useNetworkVisuals` now takes extra networks (Reports passes every network in its 12 weeks), so each gets a
+  colour of its own among the rest, and keeps it whichever range shows.
+- **Chart:** stacked bars in network colours, the largest network at the bottom, a byte scale of 1, 2 or 5 of a unit in
+  at most three steps. Pointing at a bar, or focusing the chart and using the arrow keys, shows each network, the total
+  and the time saved; Escape puts it away; what the keys reach is also read out through a polite live region. Under
+  Reduce Motion the dimming of the other bars doesn't fade.
+- **CSV export:** the window builds the CSV (`reportCsv`) with the names the user gave networks; `usage:save-csv`
+  (`main/reportExport.ts`) checks it starts with the header and is under 4 MB, asks where to save it
+  (`dialog.showSaveDialog`, starting in Downloads as `mergelane-report.csv`), and writes it. Columns
+  `date,network,interface,bytes,saved_seconds`: a row per day and network, the most first, the day's time saved on its
+  first row; CRLF line ends (RFC 4180). A name starting `=`, `+`, `-` or `@` is written with a leading `'`, so a
+  spreadsheet never runs it as a formula. Tests set `MERGELANE_E2E_REPORT_CSV` and never see the dialog.
+- **Monday summary** (`main/weeklyReport.ts`, settings `weeklyReport`, `weeklyReportSent`): off until turned on. Checked
+  at launch and once a minute: from Monday 09:00 local, if this week's has not been sent, the week before is summed and
+  a notification says "Last week: {total} downloaded" and "{network} {share}%, … Merging saved you {time}." (one
+  network: "All of it over {network}."; no time saved: no second sentence). A week with nothing downloaded sends
+  nothing. A Monday the app wasn't running is caught at the next launch that week. The week is marked sent before the
+  notification shows, so a crash loses one rather than sending two. Turned on after this Monday's 09:00, the first
+  summary is next Monday's rather than one at once about a week the user never asked about. Clicking it opens the
+  Dashboard (`ShowPlace` `dashboard`). Tests set the clock with `MERGELANE_E2E_REPORT_NOW` and read the notification
+  through `testRecord`.
+- **A finished download's details** show "Saved by merging" {time} in place of the network count, once it is over
+  30 s: worked out as `downloads.saved_ms` is (its active time against the network that carried the most,
+  ADR-0082). The By network list below still names every network. The prototype swapped out Received, which the
+  finished view doesn't have.
+- **Not in this change:** clearing reports (plan D12: "Clear history" leaves them; no row for it in the prototype).
+
+### Verification
+
+- Unit: `reports.test.ts` (100% of statements of `shared/reports.ts`), in Europe/London so both daylight saving changes
+  fall inside the ranges: days and weeks, the three ranges, totals, busiest, shares, names, the CSV (quoting and
+  formulas), the Monday rule, the summary's words, the scale. `ReportsSection.test.tsx` (99%): the stats, the ranges,
+  the arrow keys, Escape, pointing, nothing yet, a failed read, the export (done, cancelled, failed), the switch, a
+  colour per gone network. `inspector.test.tsx`: the 30 s threshold. `useTrayStatus.test.tsx`: the Dashboard place.
+- e2e (`reports.spec.ts`): a download with two networks shows in Reports with its total and each network's share, a
+  bar reads out with the keys, 12 weeks shows 12 bars, and Export CSV writes the rows to a test folder; the Monday
+  summary turned on on a Thursday is not sent that week, is sent at a Tuesday launch the week after with last week's
+  seeded usage in it, and is not sent again that week.

@@ -85,7 +85,7 @@ export function trayToolTip(speedText: string): string {
 }
 
 /** A place in the window that the notification area's or the menu bar's menu asks for. */
-export type ShowPlace = 'settings' | 'networks' | 'newDownload'
+export type ShowPlace = 'settings' | 'networks' | 'newDownload' | 'dashboard'
 
 export type TrayMenuId = 'open' | 'pauseAll' | 'merge' | 'settings' | 'exit'
 

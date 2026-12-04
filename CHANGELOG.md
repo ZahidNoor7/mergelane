@@ -19,9 +19,12 @@ All notable changes to Mergelane are recorded here. The format follows
   stays on this Mac; Settings › Downloads says how long it's kept (forever, a year or 30 days) and can clear it. Signed
   links are kept sealed in your keychain.
 
-- **A daily record of what each network downloaded, for the reports coming next.** Mergelane now notes, each day,
-  how much each network brought in for your downloads and how much time merging saved. It stays on this Mac, in the
-  same file as your download history. Nothing shows it yet.
+- **Reports on the Dashboard.** See what each network downloaded over the last 7 days, 30 days or 12 weeks, the
+  busiest day, the fastest merged speed and how much time merging saved you against your fastest single network.
+  Point at a bar, or use the arrow keys, to read a day or week. Export CSV saves the range as a spreadsheet, and "A
+  summary every Monday morning" sends a notification with last week's total, each network's share and the time saved.
+  A finished download's details show the time merging saved it, once that is over 30 seconds. Everything stays on this
+  Mac, in the same file as your download history.
 
 - **A warning before you download something you already have.** New download says when a link is one you've
   downloaded before, or are downloading now, and offers Show in Finder or Show in list; the button then reads Download

@@ -110,6 +110,7 @@ export const COVERED = [
   'src/renderer/src/components/DashboardToday.tsx',
   // M3.1 pull request 6b: Mergelane on this Mac.
   'src/renderer/src/components/UsagePanel.tsx',
+  'src/renderer/src/components/ReportsSection.tsx',
   'src/shared/appUsage.ts',
   // M3.1 pull request 7: Liquid Glass.
   'src/renderer/src/hooks/useGlassAttributes.ts',
@@ -181,6 +182,7 @@ export const COVERED = [
   'src/renderer/src/hooks/useDuplicate.ts',
   // Daily usage (ADR-0082): bytes per day and network, and the time merging saved.
   'src/shared/usage.ts',
+  'src/shared/reports.ts',
   // Hot-swap handover (ADR-0083): what a dropped network's blocks took to move.
   'src/shared/handover.ts'
 ]

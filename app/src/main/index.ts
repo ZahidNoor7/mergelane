@@ -292,7 +292,7 @@ app.whenReady().then(async () => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  downloadManager = registerIpcHandlers(() => mainWindow)
+  downloadManager = registerIpcHandlers(() => mainWindow, showPlace)
   void startBridge({
     manager: downloadManager,
     offer: (link) => offerLink(link, ensureWindow())

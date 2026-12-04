@@ -23,6 +23,7 @@ import {
   readSnapshot,
   readSpeedTestState,
   readSystemTraffic,
+  readLinkStates,
   readTraffic,
   switchAutoResume,
   switchStickySites,
@@ -118,6 +119,13 @@ export function systemMergeTraffic(): ReturnType<typeof readTraffic> {
 export function systemMergeLinkTraffic(): ReturnType<typeof readSystemTraffic> {
   if (testKnobs.userDataDir && !testKnobs.daemonSocket) return Promise.resolve(null)
   return readSystemTraffic(context())
+}
+
+/** Each link's state from the helper's probes while System merge is on; null otherwise. A test run
+ * asks only a fake helper (MERGELANE_E2E_DAEMON_SOCKET), never the Mac's real one. */
+export function systemMergeLinkStates(): ReturnType<typeof readLinkStates> {
+  if (testKnobs.userDataDir && !testKnobs.daemonSocket) return Promise.resolve(null)
+  return readLinkStates(context())
 }
 
 /** Turns system-wide merging on or off. */

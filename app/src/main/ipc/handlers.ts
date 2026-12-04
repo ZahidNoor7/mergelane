@@ -22,6 +22,7 @@ import {
 import { DownloadManager } from '../download/downloadManager'
 import { getDefaultDownloadsDir, getHomeDir } from '../download/paths'
 import { findDuplicate, isDuplicateCheck, worthAskingForDigest } from '../../shared/duplicates'
+import { HelperLinkWatch } from '../../shared/handover'
 import { plainLink } from '../../shared/history'
 import { siblingDigest } from '../download/siblingDigest'
 import {
@@ -47,6 +48,7 @@ import {
   setSystemMerge,
   setSystemMergeAutoResume,
   setSystemMergeStickySites,
+  systemMergeLinkStates,
   systemMergeSnapshot
 } from '../daemon/daemon'
 import { deviceBindingSupported } from '../network/deviceBinding'
@@ -180,10 +182,17 @@ export function registerIpcHandlers(
   })
   const manager = new DownloadManager(getWindow, networks)
   manager.onHandover = (handover) => activity.handedOver(handover)
+  // A link the system-merge helper finds down is a drop for the downloads on it (ADR-0083).
+  const helperLinks = new HelperLinkWatch(
+    () => systemMergeLinkStates(),
+    () => manager.activeDownloadCount() > 0,
+    (names) => manager.helperLinksDown(names)
+  )
   setInterval(() => {
     const speed = manager.totalSpeed()
     activity.sample(speed)
     manager.usage.sample(speed)
+    void helperLinks.tick()
   }, 1000).unref()
   registerDiagnostics({
     downloads: () => manager.listDownloads(),

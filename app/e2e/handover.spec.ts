@@ -7,6 +7,8 @@ import {
   test,
   type MergelaneApp
 } from './fixtures'
+import type { LinkInfo } from '../../shared/daemon-api'
+import { startFakeDaemon } from './fakeDaemon'
 import type { LoggedRequest } from './origin'
 import type { NetworkActivity } from '../src/shared/networkActivity'
 import type { DownloadState, HttpDownloadState } from '../src/shared/types'
@@ -112,6 +114,53 @@ test.describe('hot-swap handover @smoke', () => {
     origin.unmute()
     const activity = (await mergelane.api.networkActivity()) as NetworkActivity
     expect(activity.events.some((event) => event.handover)).toBe(false)
+  })
+
+  test('a network the system-merge helper finds down is handed over at once, its interface still there', async ({
+    mergelane,
+    serve
+  }) => {
+    const fake = await startFakeDaemon()
+    try {
+      fake.state = 'on'
+      const link = (name: string, state: 'up' | 'down'): LinkInfo => ({
+        name,
+        index: 1,
+        up: true,
+        state
+      })
+      fake.links = [link('a', 'up'), link('b', 'up')]
+      await mergelane.relaunch({
+        MERGELANE_E2E_DAEMON_SOCKET: fake.path,
+        MERGELANE_E2E_DAEMON_INSTALLED: '1'
+      })
+      const origin = await serve({ size: SIZE, bytesPerSecond: 256 * 1024 })
+      await mergelane.start(origin.url('/files/probed.bin'), origin.sha256, {
+        networks: ['a', 'b'],
+        connections: 2
+      })
+      await mergelane.waitUntil((state) => (network(state, 'b')?.bytesDownloaded ?? 0) > 0)
+      // Let the app read both links up before one goes down.
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+
+      const downAt = Date.now()
+      fake.links = [link('a', 'up'), link('b', 'down')]
+      const state = await mergelane.waitUntil((entry) => handedOver(entry) !== undefined)
+      const handover = handedOver(state)!
+      expect(handover.from).toBe('b')
+      expect(handover.to).toEqual(['a'])
+      expect(handover.chunks).toBeGreaterThan(0)
+      // Read within the next second or so: well before its requests there would go quiet.
+      expect(handover.at - downAt).toBeLessThan(2500)
+      expect(network(state, 'b')?.status).toBe('unreachable')
+
+      await mergelane.waitForHttpStatus('completed', 60_000)
+      // The interface never went, so there is no drop to log.
+      const activity = (await mergelane.api.networkActivity()) as NetworkActivity
+      expect(activity.events.some((event) => event.handover)).toBe(false)
+    } finally {
+      await fake.close()
+    }
   })
 
   test('a network switched off by the user is not a drop: nothing is handed over', async ({

@@ -2921,6 +2921,31 @@ recommendations.
     going quiet, `unreachable`, and nothing in the log;
   - a network the user switches off: no handover.
 
+### Follow-up (2026-12-04, branch `handover-followups`): the helper's `down` state, and a drop/return property
+
+- **The system-merge helper's `down` link state is a drop for downloads.** While System merge is on, the helper probes
+  each link and reports `down` when one can't reach the internet. Once a second, and only while something is
+  downloading, the app asks the helper for its links (`status`, then `links`, 900 ms timeout each) and hands every
+  link that has newly turned `down` to the running HTTP downloads. Each download that has that network `on` marks it
+  `unreachable`, calls off its requests there, and reconciles at once, so its blocks are handed over as for a quiet
+  network. Only the change to `down` counts: a link that stays down is not handed over again, and one that comes back
+  and drops again is.
+  - Nothing is read while System merge is off, turning on, or not installed, and a failed read changes nothing; what
+    was known is forgotten then, so a link found down afterwards counts as new.
+  - It is not logged as a drop: the interface is still there, as with a network that goes quiet.
+  - Torrent, Usenet and stream downloads keep their own failover; only HTTP downloads have `linkDown`.
+  - Considered: pushing link changes from the helper. Rejected for now: it needs a new protocol method on both sides,
+    and a one-second poll while downloading costs two local socket calls.
+- **A fast-check property over drop and return sequences** (`e2e/scheduler.spec.ts`, 1000 runs): three networks, with
+  drops, returns, asks, finishes and failed requests in random order. Released blocks go first, oldest first, and are
+  kept from the network that dropped them unless no other network is up; every block is finished at the end. Breaking
+  either rule in `scheduler.ts` fails it (checked by hand).
+- Verification: `handover.test.ts` (`linksNewlyDown`, `HelperLinkWatch`: once per change, not while idle, forgotten
+  while merging is off, a failed or pending read; `shared/handover.ts` 100% of lines); `daemonApi.spec.ts`
+  (`readLinkStates` on, off, refused, without a helper); `handover.spec.ts` new e2e test with the fake helper: a
+  link reported `down` mid-download is handed over within 2.5 s, marked `unreachable`, and not logged as a drop.
+  Removing the manager's call to `linkDown` fails it.
+
 ## ADR-0084: Reports: 7 days, 30 days and 12 weeks on the Dashboard, a CSV export, and a Monday summary
 
 **Status:** Owner, 2026-12-03: approved Phase 3 of `docs/plans/2026-11-new-features-plan.md` (feature 8) and its

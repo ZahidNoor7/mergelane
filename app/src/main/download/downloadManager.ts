@@ -2237,6 +2237,22 @@ export class DownloadManager {
     }
   }
 
+  /** The system-merge helper's probes found these links down (ADR-0083, follow-up): each running
+   * download using one hands its work over to its other networks now, rather than waiting for its
+   * requests there to go quiet. */
+  helperLinksDown(networkIds: readonly string[]): void {
+    for (const runtime of this.runtimes.values()) {
+      const transfer = runtime.transfer
+      if (runtime.state.status !== 'downloading' || !('linkDown' in transfer) || !transfer.linkDown)
+        continue
+      let changed = false
+      for (const id of networkIds) changed = transfer.linkDown(id) || changed
+      if (!changed) continue
+      this.reconcile(runtime)
+      this.scheduleUpdate(runtime)
+    }
+  }
+
   /** The Usenet switch was saved. Off, the NZBs running stop rather than keep connecting and go
    * back in the queue, as the download schedule does, to wait with the queued ones (see pump); a
    * paused one resumed fails before it connects (see NzbTransfer.reconcile). On, the queue

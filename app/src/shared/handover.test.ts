@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   HANDOVER_CLOSE_MS,
   HANDOVER_SHOWN_MS,
@@ -6,7 +6,9 @@ import {
   handoverNote,
   handoverShown,
   HandoverTracker,
+  HelperLinkWatch,
   latestHandover,
+  linksNewlyDown,
   mergeHandovers,
   namesText,
   type Handover
@@ -135,5 +137,117 @@ describe('latestHandover', () => {
     expect(latestHandover([at('en0', 0)], AT + HANDOVER_SHOWN_MS)).toBeUndefined()
     expect(latestHandover([], AT)).toBeUndefined()
     expect(latestHandover([at('en0', 0), at('en5', -HANDOVER_SHOWN_MS)], AT + 10)?.from).toBe('en0')
+  })
+})
+
+describe('linksNewlyDown', () => {
+  it('names only links that went down since the last look', () => {
+    const before = new Map([
+      ['en0', 'up'],
+      ['en7', 'down']
+    ])
+    expect(
+      linksNewlyDown(before, [
+        { name: 'en0', state: 'down' },
+        { name: 'en7', state: 'down' },
+        { name: 'en8', state: 'down' },
+        { name: 'en9', state: 'unknown' }
+      ])
+    ).toEqual(['en0', 'en8'])
+    expect(linksNewlyDown(before, [{ name: 'en0', state: 'up' }])).toEqual([])
+  })
+})
+
+describe('HelperLinkWatch', () => {
+  type Links = { name: string; state: string }[] | null
+  interface Setup {
+    watch: HelperLinkWatch
+    down: string[][]
+    state: { busy: boolean }
+    set: (next: Links | Error) => void
+  }
+  const setup = (busy = true): Setup => {
+    let reply: Links | Error = null
+    const down: string[][] = []
+    const state = { busy }
+    const watch = new HelperLinkWatch(
+      () => (reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply)),
+      () => state.busy,
+      (names) => down.push(names)
+    )
+    return { watch, down, state, set: (next) => (reply = next) }
+  }
+
+  it('hands on a link once, as it goes down, and again after it came back', async () => {
+    const { watch, down, set } = setup()
+    set([
+      { name: 'en0', state: 'up' },
+      { name: 'en7', state: 'up' }
+    ])
+    await watch.tick()
+    set([
+      { name: 'en0', state: 'up' },
+      { name: 'en7', state: 'down' }
+    ])
+    await watch.tick()
+    await watch.tick()
+    expect(down).toEqual([['en7']])
+    set([
+      { name: 'en0', state: 'up' },
+      { name: 'en7', state: 'up' }
+    ])
+    await watch.tick()
+    set([
+      { name: 'en0', state: 'up' },
+      { name: 'en7', state: 'down' }
+    ])
+    await watch.tick()
+    expect(down).toEqual([['en7'], ['en7']])
+  })
+
+  it('reads nothing while nothing downloads, and forgets while merging is off', async () => {
+    const { watch, down, state, set } = setup(false)
+    const links = [{ name: 'en7', state: 'down' }]
+    set(links)
+    await watch.tick()
+    expect(down).toEqual([])
+    state.busy = true
+    await watch.tick()
+    expect(down).toEqual([['en7']])
+    // Merging off: what was known is gone, so the same link down later is news.
+    set(null)
+    await watch.tick()
+    set(links)
+    await watch.tick()
+    expect(down).toEqual([['en7'], ['en7']])
+  })
+
+  it('a failed read changes nothing, and a read still waiting is not doubled', async () => {
+    const { watch, down, set } = setup()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    set(new Error('gone'))
+    await watch.tick()
+    expect(error).toHaveBeenCalledOnce()
+    error.mockRestore()
+    let answer: (links: Links) => void = () => {}
+    let reads = 0
+    const slow = new HelperLinkWatch(
+      () => {
+        reads += 1
+        return new Promise<Links>((resolve) => (answer = resolve))
+      },
+      () => true,
+      (names) => down.push(names)
+    )
+    const first = slow.tick()
+    await slow.tick()
+    expect(reads).toBe(1)
+    answer([{ name: 'en0', state: 'down' }])
+    await first
+    expect(down).toEqual([['en0']])
+    const second = slow.tick()
+    expect(reads).toBe(2)
+    answer(null)
+    await second
   })
 })

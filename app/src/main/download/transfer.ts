@@ -47,6 +47,9 @@ export interface Transfer {
   /** Gets connections going again now, rather than when their backoff runs out: what held them
    * back has changed. The ones `reconnect` picks also drop their sockets. */
   wake(pick: (networkId: string) => boolean, reconnect: (networkId: string) => boolean): void
+  /** The system-merge helper found `networkId` down (ADR-0083, follow-up): a transfer that hands a
+   * dropped network's work over marks it so and calls its requests off. Whether it changed. */
+  linkDown?(networkId: string): boolean
   /** The computer woke from sleep: every judgement made by the clock starts over. */
   systemResumed(now: number): void
   /** A fresh link to the same file, its bytes compared already: its labels are this download's

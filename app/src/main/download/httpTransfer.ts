@@ -570,6 +570,18 @@ export class HttpTransfer implements Transfer {
    * has changed. The ones `reconnect` picks also drop their sockets, and what they were fetching
    * is taken up again on a new one: a refresh, so nothing is lost and no retry is counted.
    */
+  /** The system-merge helper's probes found this network down while it is in use (ADR-0083,
+   * follow-up): it has dropped without its interface going, so it is marked unreachable and its
+   * requests called off at once, and the next reconcile hands its blocks to the networks left.
+   * Whether it was in use and is now marked. */
+  linkDown(networkId: string): boolean {
+    const network = this.runtime.state.networks.find((entry) => entry.id === networkId)
+    if (!network || network.status !== 'on' || this.reconciled.get(networkId) !== 'on') return false
+    network.status = 'unreachable'
+    for (const attempt of this.attemptsOn(networkId)) this.abortAttempt(attempt, 'refresh')
+    return true
+  }
+
   wake(pick: (networkId: string) => boolean, reconnect: (networkId: string) => boolean): void {
     for (const chunk of this.runtime.state.streams) {
       const self = this.chunkRuntimes.get(chunk.id)

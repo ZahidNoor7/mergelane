@@ -199,6 +199,124 @@ test.describe('scheduler: taking the next block @smoke', () => {
       )
     )
   })
+
+  // ADR-0083, a follow-up: networks dropping and coming back in any order, with streams asking for
+  // work and finishing it in between. Modelled as the transfer drives the scheduler: a drop hands
+  // the network's blocks back (released, kept from it) and leaves it one stream to find out when it
+  // gets through again; taking a released block clears it (beginAttempt); a failed request puts its
+  // block back to wait, not released, so blocks wait out of order.
+  test('networks dropping and returning in any order: a dropped network never takes back what it let go of while another has a stream, released blocks go first, and nothing is stranded', () => {
+    const networks = ['a', 'b', 'c'] as const
+    type Step =
+      | { kind: 'drop' | 'return'; network: (typeof networks)[number] }
+      | { kind: 'ask' | 'finish' | 'fail'; stream: number }
+    const step: fc.Arbitrary<Step> = fc.oneof(
+      fc.record({ kind: fc.constant('drop' as const), network: fc.constantFrom(...networks) }),
+      fc.record({ kind: fc.constant('return' as const), network: fc.constantFrom(...networks) }),
+      {
+        arbitrary: fc.record({ kind: fc.constant('ask' as const), stream: fc.nat(20) }),
+        weight: 3
+      },
+      fc.record({ kind: fc.constant('finish' as const), stream: fc.nat(20) }),
+      // A request that failed: its block waits again, not released, for whoever asks next.
+      fc.record({ kind: fc.constant('fail' as const), stream: fc.nat(20) })
+    )
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 3, max: 10 }),
+        fc.array(step, { maxLength: 60 }),
+        (count, steps) => {
+          const blocks = Array.from({ length: count }, (_, index) => block(index))
+          let nextId = 0
+          // One stream each to start, so every other stream being busy (when a dropped network's
+          // last stream must not take its blocks back) comes up often.
+          let streams: { id: number; network: string; holding: number | null }[] = networks.map(
+            (network) => ({ id: nextId++, network, holding: null })
+          )
+          const released = new Map<number, number>()
+          const avoid = new Map<number, string>()
+          let clock = NOW
+          const view = (): SchedulerState => ({
+            blocks,
+            streams: streams.map((each) =>
+              stream(each.id, each.network, each.holding === null ? 'pending' : 'downloading')
+            ),
+            attempts: new Map(
+              streams
+                .filter((each) => each.holding !== null)
+                .map((each) => [each.holding!, [attempt(each.id, each.network, 'primary', 0)]])
+            ),
+            avoid,
+            hedgesUsed: new Map(),
+            released
+          })
+          const ask = (asker: (typeof streams)[number]): void => {
+            if (asker.holding !== null) return
+            const work = pickWork(view(), { id: asker.id, networkId: asker.network }, clock, POLICY)
+            if (work?.kind !== 'primary') return
+            const { index } = work.block
+            expect(work.block.status, 'only a waiting block is handed out').toBe('pending')
+            const othersUp = streams.some((each) => each.network !== asker.network)
+            if (released.has(index) && avoid.get(index) === asker.network) {
+              expect(othersUp, 'taken back only with no other network left').toBe(false)
+            }
+            if (!released.has(index)) {
+              for (const [waiting] of released) {
+                if (blocks[waiting].status !== 'pending') continue
+                // A released block passed over is only one kept from this network.
+                expect(avoid.get(waiting)).toBe(asker.network)
+                expect(othersUp).toBe(true)
+              }
+            }
+            released.delete(index)
+            blocks[index] = { ...blocks[index], status: 'downloading' }
+            asker.holding = index
+          }
+          const finish = (holder: (typeof streams)[number]): void => {
+            if (holder.holding === null) return
+            blocks[holder.holding] = { ...blocks[holder.holding], status: 'completed' }
+            holder.holding = null
+          }
+          for (const each of steps) {
+            clock += 10
+            if (each.kind === 'drop') {
+              const own = streams.filter((entry) => entry.network === each.network)
+              if (own.length === 0) continue
+              for (const entry of own) {
+                if (entry.holding === null) continue
+                released.set(entry.holding, clock)
+                avoid.set(entry.holding, each.network)
+                blocks[entry.holding] = { ...blocks[entry.holding], status: 'pending' }
+              }
+              // It keeps one stream, asking, to find out when it gets through again.
+              streams = [
+                ...streams.filter((entry) => entry.network !== each.network),
+                { id: nextId++, network: each.network, holding: null }
+              ]
+            } else if (each.kind === 'return') {
+              streams.push({ id: nextId++, network: each.network, holding: null })
+            } else {
+              const chosen = streams[each.stream % streams.length]
+              if (each.kind === 'ask') ask(chosen)
+              else if (each.kind === 'finish') finish(chosen)
+              else if (chosen.holding !== null) {
+                blocks[chosen.holding] = { ...blocks[chosen.holding], status: 'pending' }
+                chosen.holding = null
+              }
+            }
+          }
+          // Whatever happened, the streams left finish the download.
+          for (let round = 0; round < count * 2 + 2; round++) {
+            for (const each of streams) finish(each)
+            for (const each of streams) ask(each)
+          }
+          for (const each of streams) finish(each)
+          expect(blocks.map((entry) => entry.status)).toEqual(blocks.map(() => 'completed'))
+        }
+      ),
+      { numRuns: 1000 }
+    )
+  })
 })
 
 test.describe('scheduler: racing a slow block @smoke', () => {

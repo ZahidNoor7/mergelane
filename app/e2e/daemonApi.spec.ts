@@ -27,6 +27,7 @@ import {
   readSnapshot,
   readSpeedTestState,
   readSystemTraffic,
+  readLinkStates,
   readTraffic,
   switchAutoResume,
   switchMerge,
@@ -720,6 +721,23 @@ test.describe('what the speed test reads from the helper @smoke', () => {
     }
     expect(await readSpeedTestState(gone)).toBeNull()
     expect(await readTraffic(gone)).toBeNull()
+    expect(await readLinkStates(gone)).toBeNull()
+  })
+
+  test('each link’s state, only while merging is on, nothing when refused', async () => {
+    await withFake(async (fake, context) => {
+      // Off, or turning on: nothing known.
+      expect(await readLinkStates(context)).toBeNull()
+      fake.state = 'on'
+      expect(await readLinkStates(context)).toEqual([
+        { name: 'feth10', state: 'up' },
+        { name: 'feth20', state: 'down' }
+      ])
+      fake.links = [{ name: 'en0', index: 4, up: true, state: 'unknown' }]
+      expect(await readLinkStates(context)).toEqual([{ name: 'en0', state: 'unknown' }])
+      fake.refuse = { links: { code: 'INTERNAL', message: 'No.' } }
+      expect(await readLinkStates(context)).toBeNull()
+    })
   })
 })
 

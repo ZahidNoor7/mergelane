@@ -10,7 +10,7 @@ All notable changes to Mergelane are recorded here. The format follows
 - **When a network drops mid-download, the others take over its part at once.** The pieces it was fetching go
   straight to the networks still connected, which also open its connections, so the download carries on without a
   pause. A network that stays connected but stops getting anything through is noticed within a couple of seconds
-  instead of up to 20. The speed diagram shows the pieces moving across for a few seconds, with how many moved and how
+  instead of up to 20, or at once when System merge's helper finds it can't reach the internet. The speed diagram shows the pieces moving across for a few seconds, with how many moved and how
   fast, and the list of recent network dropouts keeps it.
 
 - **History: every download you've started, in one place.** A new History place in the sidebar lists every download,

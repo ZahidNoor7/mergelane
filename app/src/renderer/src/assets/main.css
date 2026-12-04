@@ -420,6 +420,18 @@
   animation: none;
 }
 
+/* A handover's note and paths arrive with a short fade (components/Confluence.tsx, ADR-0083): opacity only,
+   so it stays under Reduce Motion, where the moving capsules give way to a still dot. */
+@keyframes mergelane-handover-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.mergelane-handover {
+  animation: mergelane-handover-in 180ms ease-out;
+}
+
 /* The card the Confluence's speed sits on, over the merged road (components/GlassLens.tsx; the design's .ml-lens,
    ADR-0070). Frosted, not clear (the owner, 2026-11-17; ADR-0071): a soft blur and a mostly solid fill, so the figure
    reads on every theme, Liquid Glass included, with a faint rim catching the light at the top left. No refraction

@@ -1,5 +1,12 @@
 import { cn } from 'cn'
-import { ArrowUp, Gauge, Unplug } from 'lucide-react'
+import {
+  handoverMoved,
+  handoverNote,
+  handoverShown,
+  HANDOVER_SHOWN_MS,
+  type Handover
+} from '@shared/handover'
+import { ArrowRightLeft, ArrowUp, Gauge, Unplug } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useElementWidth } from '../hooks/useElementWidth'
 import { useFormatSpeed } from '../hooks/useFormatSpeed'
@@ -10,6 +17,8 @@ import { GlassLens } from './GlassLens'
 // merge into one road whose width is the merged speed. The speed floats over the road on a frosted card, with
 // how many times the fastest single network it is (ADR-0070). Lane markings drift along a lane only while it
 // carries bytes, and stop under Reduce Motion. Pointing at a network, or focusing it, picks its lane out.
+// For a few seconds after a network drops mid-download, its chunks visibly jump to the lanes still up, with
+// a note of how many moved and how fast (hot-swap handover, ADR-0083).
 
 export interface ConfluenceLane {
   /** Tells the lanes apart; never shown. */
@@ -91,6 +100,25 @@ function useEasedArray(targets: number[], reduced: boolean): number[] {
   return values.length === targets.length ? values : targets
 }
 
+/** The handover while it is worth showing: gone HANDOVER_SHOWN_MS after the drop, even when nothing
+ * else changes to draw the diagram again. */
+function useShownHandover(handover: Handover | undefined): Handover | undefined {
+  // The clock as last read: one from before the handover arrived still shows it, and it is read
+  // again when its time is up.
+  const [now, setNow] = useState(() => Date.now())
+  const shown = handoverShown(handover, now) ? handover : undefined
+  const at = shown?.at
+  useEffect(() => {
+    if (at === undefined) return undefined
+    const timer = setTimeout(
+      () => setNow(Date.now()),
+      Math.max(0, at + HANDOVER_SHOWN_MS - Date.now())
+    )
+    return () => clearTimeout(timer)
+  }, [at, now])
+  return shown
+}
+
 /** A speed as the design sets it: the figure large and condensed, its unit small beside it. */
 function SpeedFigure({ text, className }: { text: string; className?: string }): React.JSX.Element {
   const space = text.lastIndexOf(' ')
@@ -111,7 +139,8 @@ export function Confluence({
   labelNote,
   caption,
   compact = false,
-  idle = false
+  idle = false,
+  handover
 }: {
   lanes: ConfluenceLane[]
   /** The merged speed shown; by default the sum of the lanes carrying bytes. */
@@ -124,6 +153,8 @@ export function Confluence({
   compact?: boolean
   /** Nothing to draw yet: dashed approaches and a dash for the speed. */
   idle?: boolean
+  /** A network that dropped mid-download and the lanes that took its chunks (shared/handover.ts). */
+  handover?: Handover
 }): React.JSX.Element {
   const formatSpeed = useFormatSpeed()
   const reduced = useReducedMotion()
@@ -195,6 +226,19 @@ export function Confluence({
   // What merging buys: the merged speed against the fastest single network.
   const fastest = Math.max(0, ...lanes.map((lane) => (carrying(lane) ? lane.speed : 0)))
   const gain = !idle && live > 1 && fastest > 0 ? sum / fastest : 0
+  // Hot-swap: the dropped lane and the lanes that took its chunks, named as the lanes are.
+  const shownHandover = useShownHandover(handover)
+  const laneIndex = (id: string): number => lanes.findIndex((lane) => lane.id === id)
+  const fromIndex = shownHandover ? laneIndex(shownHandover.from) : -1
+  const toIndexes = (shownHandover?.to ?? [])
+    .map(laneIndex)
+    .filter((index) => index >= 0 && index !== fromIndex)
+  const laneName = (id: string): string => lanes[laneIndex(id)]?.name ?? id
+  const handoverText = shownHandover
+    ? stacked
+      ? `${laneName(shownHandover.from)} dropped. ${handoverMoved(shownHandover, shownHandover.to.map(laneName))}.`
+      : handoverNote(laneName(shownHandover.from), shownHandover)
+    : null
 
   const totalBlock = (
     <GlassLens
@@ -220,7 +264,19 @@ export function Confluence({
           )}
         />
       )}
-      {gain >= 1.05 && (
+      {/* One atomic message, in place of the gain for as long as it shows. */}
+      {handoverText && (
+        <span
+          role="status"
+          aria-atomic="true"
+          data-handover-note
+          className="mergelane-handover flex items-start gap-1.5 text-[12px] leading-snug font-[600] text-[var(--color-accent-ink)]"
+        >
+          <ArrowRightLeft aria-hidden className="mt-[3px] size-3 shrink-0" strokeWidth={2.5} />
+          <span>{handoverText}</span>
+        </span>
+      )}
+      {!handoverText && gain >= 1.05 && (
         <span className="flex items-center gap-1 text-[12px] font-[600] text-primary">
           <ArrowUp aria-hidden className="size-3" strokeWidth={2.5} />
           {gain.toFixed(1)}× your fastest network
@@ -373,6 +429,70 @@ export function Confluence({
               strokeLinecap="round"
             />
           )}
+          {/* The dropped lane's chunks jumping to the lanes still up: three capsules along a dashed path,
+              or a dot where they land under Reduce Motion. */}
+          {fromIndex >= 0 &&
+            toIndexes.map((index, order) => {
+              const y1 = geometry[fromIndex].start
+              const y2 = geometry[index].start
+              const x1 = x0 + Math.min(110, (xMid - x0) * 0.9)
+              const d = `M${x0},${y1} C${x0 + (x1 - x0) * 0.55},${y1} ${x0 + (x1 - x0) * 0.35},${y2} ${x1},${y2}`
+              const color = lanes[index].color
+              return (
+                <g
+                  key={`handover-${lanes[index].id}`}
+                  data-handover-path
+                  className="mergelane-handover"
+                >
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={1.5}
+                    strokeDasharray="3 4"
+                    strokeLinecap="round"
+                    opacity={0.75}
+                  />
+                  {reduced ? (
+                    <circle cx={x1} cy={y2} r={3} fill={color} />
+                  ) : (
+                    [0, 1, 2].map((n) => {
+                      const begin = `${n * 0.3 + order * 0.15}s`
+                      return (
+                        <rect
+                          key={n}
+                          x={-5}
+                          y={-2.5}
+                          width={10}
+                          height={5}
+                          rx={2.5}
+                          fill={color}
+                          opacity={0}
+                          stroke="var(--bg)"
+                          strokeWidth={1}
+                        >
+                          <animateMotion
+                            dur="0.9s"
+                            begin={begin}
+                            repeatCount="indefinite"
+                            path={d}
+                            rotate="auto"
+                          />
+                          <animate
+                            attributeName="opacity"
+                            values="0;1;1;0"
+                            keyTimes="0;0.15;0.8;1"
+                            dur="0.9s"
+                            begin={begin}
+                            repeatCount="indefinite"
+                          />
+                        </rect>
+                      )
+                    })
+                  )}
+                </g>
+              )
+            })}
         </svg>
         {!stacked && totalBlock}
       </div>

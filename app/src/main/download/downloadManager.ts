@@ -1,5 +1,6 @@
 import { trashDownload } from './trashDownload'
 import { describeError } from '../../shared/errors'
+import type { Handover } from '../../shared/handover'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
@@ -529,6 +530,8 @@ export class DownloadManager {
   readonly limits = new Limits(() => this.limitsChanged())
   /** Each day's bytes per network and time saved by merging, for Reports (ADR-0082). */
   readonly usage = new UsageRecorder((id) => this.networks.find(id))
+  /** A download's handover after a network dropped (ADR-0083), for the dropouts log. */
+  onHandover: ((handover: Handover) => void) | null = null
 
   constructor(
     private getWindow: () => BrowserWindow | null,
@@ -926,7 +929,12 @@ export class DownloadManager {
       expireLink: () => this.expireLink(runtime),
       failNetwork: (network, message) => this.failNetwork(runtime, network, message),
       scheduleUpdate: () => this.scheduleUpdate(runtime),
-      getProxyForInterface: (networkId) => this.networkPreferences[networkId]?.proxy
+      getProxyForInterface: (networkId) => this.networkPreferences[networkId]?.proxy,
+      handedOver: (handover) => {
+        runtime.state.handover = handover
+        this.scheduleUpdate(runtime)
+        this.onHandover?.(handover)
+      }
     }
     const runtime: HttpDownloadRuntime = Object.assign(target, this.runtimeFields(), {
       kind: 'http' as const,

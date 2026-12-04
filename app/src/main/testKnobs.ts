@@ -43,6 +43,9 @@ export const testKnobs = {
   slowWarmupMs: positiveNumber('MERGELANE_E2E_SLOW_WARMUP_MS', 5_000),
   slowForMs: positiveNumber('MERGELANE_E2E_SLOW_FOR_MS', 10_000),
   silentAfterMs: positiveNumber('MERGELANE_E2E_SILENT_MS', 5_000),
+  /** How long a network that was delivering may go quiet, while another still delivers, before
+   * its blocks are handed over (ADR-0083). */
+  handoverSilenceMs: positiveNumber('MERGELANE_E2E_HANDOVER_SILENCE_MS', 1_500),
   hedgeAfterMs: positiveNumber('MERGELANE_E2E_HEDGE_MS', 2_000),
   /** How long the countdown at the end of the queue runs, instead of 60 s (ADR-0079). */
   queueEndMs: positiveNumber('MERGELANE_E2E_QUEUE_END_MS', 0) || undefined,

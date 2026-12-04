@@ -35,7 +35,10 @@
 //   128. A download that starts lowers the others' share, and their extra streams retire; one that
 //   ends raises it, and they grow back.
 // - Otherwise each network is decided on its own, so one that drops out or comes back never
-//   disturbs the others.
+//   disturbs the others — except that when one drops mid-download, the networks still up take its
+//   streams over at once (absorb, ADR-0083): an even share each, never past their limit, rather
+//   than waiting to double. Within the limit that is only growing sooner, so the rules above carry
+//   on from there as before.
 //
 // No I/O and no clock of its own: it reads a snapshot, time included, and says what to do, so
 // every rule can be checked against exact situations.
@@ -174,6 +177,22 @@ export class ConcurrencyController {
       if (count < 1) continue
       spare -= count
       actions.push({ kind: 'add', networkId: id, count })
+    }
+    return actions
+  }
+
+  /** A network dropped with `lost` streams: the `survivors` take them over now (see the rules
+   * above), as many as `spareWork` can keep busy. Nothing when the count is the user's own pick. */
+  absorb(lost: number, survivors: readonly NetworkSnapshot[], spareWork: number): Action[] {
+    if (!this.grows || lost < 1 || survivors.length === 0) return []
+    const actions: Action[] = []
+    let spare = spareWork
+    const each = Math.ceil(lost / survivors.length)
+    for (const network of survivors) {
+      const count = Math.min(each, this.limit(network.id) - network.streams, spare)
+      if (count < 1) continue
+      spare -= count
+      actions.push({ kind: 'add', networkId: network.id, count })
     }
     return actions
   }

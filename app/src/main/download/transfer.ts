@@ -1,3 +1,4 @@
+import type { Handover } from '../../shared/handover'
 import type {
   DownloadNetwork,
   DownloadState,
@@ -120,6 +121,9 @@ export interface TransferHost {
   failNetwork(network: DownloadNetwork, message: string): void
   scheduleUpdate(): void
   getProxyForInterface?(networkId: string): ProxyConfig | undefined
+  /** A network dropped mid-download and the others took its blocks over: what that took
+   * (shared/handover.ts, ADR-0083). */
+  handedOver?(handover: Handover): void
 }
 
 /** A torrent's host also says where uploads go (ADR-0041). */

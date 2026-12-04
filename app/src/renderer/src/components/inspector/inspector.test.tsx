@@ -257,6 +257,33 @@ describe('Inspector, running', () => {
     expect(screen.queryByText(/progress saved/)).toBeNull()
   })
 
+  // Hot-swap handover (ADR-0083).
+  it('when a network dropped and the others took its blocks: the note over the speed, and its row says so', () => {
+    vi.useFakeTimers({ now: NOW })
+    const handedOver = download({
+      id: 'handed',
+      speedBytesPerSec: 2 * MBPS,
+      networks: [
+        network('en0', { speedBytesPerSec: 2 * MBPS }),
+        network('en5', { kind: 'ethernet', status: 'offline', bytesDownloaded: 1 * MB }),
+        network('en7', { kind: 'usb', status: 'unreachable', bytesDownloaded: 1 * MB })
+      ],
+      handover: { from: 'en5', to: ['en0'], chunks: 2, ms: 300, at: NOW - 1000 }
+    })
+    show(<Inspector download={handedOver} />)
+    expect(screen.getByRole('status').textContent).toBe(
+      'en5 label dropped: 2 chunks handed over in 0.3 s, no pause.'
+    )
+    const rows = within(screen.getByRole('list', { name: 'Networks' })).getAllByRole('listitem')
+    expect(rows[1].textContent).toContain('Dropped, its streams moved to the others')
+    expect(
+      within(rows[1]).getByText('Dropped, its streams moved to the others').className
+    ).toContain('text-destructive')
+    // Another network that stopped getting through, but wasn't the one handed over, says so as before.
+    expect(rows[2].textContent).not.toContain('moved to the others')
+    expect(rows[2].textContent).toContain('Can’t reach server')
+  })
+
   it('heads with the file, where it comes from and goes, and what can be done', async () => {
     show(<Inspector download={running} />)
     expect(screen.getByRole('heading', { level: 2, name: 'Holiday film.mkv' })).toBeTruthy()

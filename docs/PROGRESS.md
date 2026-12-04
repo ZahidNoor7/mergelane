@@ -38,6 +38,20 @@ Last updated: 2026-11-11
   - System merge UI e2e: 3 tests;
   - full smoke suite: 171 passed.
 
+### New features, Phase 3: hot-swap handover (2026-12-03, branch `handover`, on `main`)
+
+- **Done (ADR-0083, plan feature 1):** when a network drops (its interface goes, or it goes quiet for 1.5 s while
+  another delivers), the blocks it was fetching go first to the networks left, their idle streams are woken, and on
+  Auto they take its streams over at once. Each handover (chunks, networks, time) is put on the download and kept with
+  the drop in the dropouts log; the merge diagram shows the chunks moving across with a note, and the dropouts lines
+  and the download's network row say so.
+- Tests: new `handover.test.ts` (unit), `handover.spec.ts` (3 e2e tests); new cases in `scheduler.spec.ts`,
+  `concurrency.spec.ts`, `networkActivity.test.ts`, `Confluence.test.tsx`, `inspector.test.tsx`,
+  `NetworksScreen.test.tsx`, `downloadGlyphs.test.tsx`.
+- Not done, follow-ups: the system-merge helper's `down` link state as a drop; a fast-check property over drop and
+  return sequences. Owner's manual check (unplug the iPhone, leave Wi-Fi range) still to do.
+- Next in Phase 3: the Reports screen (branch `reports`, on this one).
+
 ### New features, Phase 2: daily usage recording (2026-11-26, branch `usage-recording`, on `duplicates`)
 
 - **Done (ADR-0082, plan feature 8's recording):** each day's bytes per network from what downloads receive

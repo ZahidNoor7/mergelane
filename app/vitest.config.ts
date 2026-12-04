@@ -180,7 +180,9 @@ export const COVERED = [
   'src/renderer/src/components/DuplicateNotice.tsx',
   'src/renderer/src/hooks/useDuplicate.ts',
   // Daily usage (ADR-0082): bytes per day and network, and the time merging saved.
-  'src/shared/usage.ts'
+  'src/shared/usage.ts',
+  // Hot-swap handover (ADR-0083): what a dropped network's blocks took to move.
+  'src/shared/handover.ts'
 ]
 
 export default defineConfig({

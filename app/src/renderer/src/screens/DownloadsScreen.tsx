@@ -136,7 +136,7 @@ export function DownloadsScreen({
   const tokens = useMemo(() => searchTokens(searchQuery), [searchQuery])
   const isSearching = tokens.length > 0
   const [now, setNow] = useState(() => Date.now())
-  const { lanes, active, progress } = useMergeLanes()
+  const { lanes, active, progress, handover } = useMergeLanes()
 
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 30_000)
@@ -372,6 +372,7 @@ export function DownloadsScreen({
                 lanes={lanes.length > 0 ? lanes : PLACEHOLDER_LANES}
                 idle={active.running.length === 0 || lanes.length === 0}
                 total={active.totalSpeed}
+                handover={handover}
                 label="Download speed"
                 caption={progress}
               />

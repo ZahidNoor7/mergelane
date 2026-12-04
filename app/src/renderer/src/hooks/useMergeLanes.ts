@@ -1,3 +1,4 @@
+import { latestHandover, type Handover } from '@shared/handover'
 import type { ConfluenceLane } from '../components/Confluence'
 import { useAppStore } from '../store/useAppStore'
 import {
@@ -17,6 +18,8 @@ export function useMergeLanes(): {
   summaries: NetworkSummary[]
   active: ActiveDownloads
   progress: string
+  /** The latest network that dropped mid-download, still worth showing (ADR-0083). */
+  handover: Handover | undefined
 } {
   const downloads = Object.values(useAppStore((store) => store.downloads))
   const interfaces = useAppStore((store) => store.interfaces)
@@ -55,5 +58,11 @@ export function useMergeLanes(): {
     count > 0
       ? `${count} downloading${active.etaSeconds === undefined ? '' : `, about ${formatEta(active.etaSeconds)} left`}`
       : 'Nothing downloading'
-  return { lanes, summaries, active, progress }
+  // The latest drop and any other download's from it; the diagram decides how long it shows.
+  const handovers = downloads.map((download) =>
+    download.kind === 'http' ? download.handover : undefined
+  )
+  const newest = Math.max(0, ...handovers.map((handover) => handover?.at ?? 0))
+  const handover = latestHandover(handovers, newest)
+  return { lanes, summaries, active, progress, handover }
 }

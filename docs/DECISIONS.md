@@ -2842,3 +2842,81 @@ D11 (a day's time saved worked out minute by minute) and D12 ("Clear history" le
   - a later launch adds to the same day;
   - Clear history leaves usage alone;
   - a report from tomorrow is empty.
+
+## ADR-0083: Hot-swap handover: a dropped network's blocks go straight to the networks left, and the app says so
+
+**Status:** Owner, 2026-12-03: approved Phase 3 of `docs/plans/2026-11-new-features-plan.md` (feature 1) and its
+recommendations.
+
+### Context
+
+- When a network drops mid-download, its streams were retired and their blocks went back to the queue, but the
+  networks still up picked them up only at their next poll (every 250 ms), and only grew their stream count when the
+  doubling rule allowed. A network that kept its address but carried nothing was caught only after 5 s of silence, a
+  20 s stall timeout or the slow-stream refresh.
+- Nothing recorded a handover: not the download, not the dropouts log, not the merge diagram.
+
+### Decision
+
+- **What counts as a drop:** a network in use that goes `offline` (its interface went away) or `unreachable` (it stopped
+  getting through). Not one the user switches off, and not one that reaches its data limit: those are choices, not
+  failures, and nothing is "handed over" (this narrows the plan's step 1, which listed `off` too).
+- **Release at once** (`httpTransfer.ts` `handOver`, called from `reconcile` before streams retire): the blocks the
+  dropped network was fetching (not its hedges) are marked released. The scheduler (`scheduler.ts`
+  `nextWaitingBlock`) hands released blocks out first, the longest waiting first. A released block stays away from the
+  network that dropped it while any other network has a stream, free or not: the one stream an unreachable network
+  keeps asking would otherwise take it back and stall it again. With no other network left it is taken anyway, so it
+  is never stranded.
+- **Wake the others:** a stream with nothing to do now waits with `backOff`, which a nudge cuts short. When a released
+  block goes back to the queue, the idle streams on the other networks are nudged and look at once.
+- **Absorb on Auto** (`ConcurrencyController.absorb`): the networks left take the dropped network's stream count over at
+  once, an even share each, never past their limit (the most, their share of the network, a server's ceiling, the
+  disk's cap), and no more than the waiting work can keep busy. A count the user picked is left alone. **No decay
+  timer** (the plan proposed one at 30 s): inside the limit this is only growing sooner than doubling would, so the
+  controller's own rules carry on from there unchanged; when the dropped network returns, it rejoins with its starting
+  streams as any joining network does.
+- **Catch quiet networks sooner** (`HANDOVER_SILENCE_MS` = 1.5 s, test knob `MERGELANE_E2E_HANDOVER_SILENCE_MS`): a
+  network that was delivering and has received nothing for 1.5 s, while another network is delivering, is marked
+  `unreachable` and its requests called off, so its blocks are handed over. It must also have a request that has been
+  waiting all that time, or a request that just failed to connect. Quiet that something else explains doesn't count: a
+  full disk writer, or a speed limit holding reads back (each attempt records until when `Limits.take` holds it).
+- **Measure** (`shared/handover.ts` `HandoverTracker`, pure): from when the drop is seen, the first byte of each
+  released block on another network. `chunks` = released blocks that arrived elsewhere, `to` = the networks that took
+  them, `ms` = the slowest of them. It closes when every block has arrived elsewhere, or after 5 s with what it has.
+  Nothing is recorded when nothing was in flight or no network was left.
+- **Record:**
+  - the download's state carries its latest `handover`;
+  - `NetworkActivityLog` adds it to that network's latest drop in `network-activity.json` if that drop is within
+    10 s of it (`attachHandover`). Several downloads' handovers from one drop become one: chunks added, networks joined,
+    the slower time. A network caught only by going quiet has no drop event, so its handover shows on the download
+    and the diagram but not in the dropouts log.
+- **Show:**
+  - the merge diagram (`Confluence`, `handover` prop): for 7 s after the drop, "{from} dropped: {n} chunks handed over
+    in {s} s, no pause." in accent ink, in place of the gain line, as one atomic `role="status"` message; narrow, "{from}
+    dropped. {n} chunks moved to {A} and {B} in {s} s, no pause.". Dashed paths run from the dropped lane to each lane
+    that took chunks, with three capsules moving along them; under Reduce Motion, a still dot where they land. On
+    Downloads and the Dashboard it shows the latest drop across downloads; in a download's details, that download's;
+  - the dropouts lines on Networks and the Dashboard end ". {n} chunks moved to {A} and {B} in {s} s, no pause";
+  - a download's "By network" row for the network that dropped reads "Dropped, its streams moved to the others", in
+    danger ink.
+- **Not in this change:** treating the system-merge helper's `down` link state as a drop (plan step 4, second half),
+  and a fast-check property over drop and return sequences. Both are follow-ups; the existing chaos and block-progress
+  suites cover writing every byte once.
+
+### Verification
+
+- Unit: `handover.test.ts` (100% of `shared/handover.ts`): the tracker (blocks counted once, the dropped network and
+  unknown blocks ignored, closing at 5 s, a clock reading before the drop), merging, how long it shows, the words, the
+  latest across downloads. `networkActivity.test.ts`: attaching to the right drop, two downloads as one, no drop near
+  it, reading it back from the file. `Confluence.test.tsx`, `inspector.test.tsx`, `NetworksScreen.test.tsx`,
+  `downloadGlyphs.test.tsx`: the note, the paths, Reduce Motion, the narrow sentence, expiry, the inspector row, the
+  dropouts line.
+- Pure engine logic (`e2e/scheduler.spec.ts`, `e2e/concurrency.spec.ts`): released blocks first, oldest first, passed
+  over unless waiting, kept from the network that dropped them; `absorb` shares, caps, spare work, a picked count,
+  and the next look carrying on from it.
+- e2e (`handover.spec.ts`, two networks, run 5 times over):
+  - an interface that goes away: a handover from it to the other network within 1 s, bytes every second from the drop
+    on, the diagram's note, the same handover on the finished download and with the drop in the log;
+  - a network that goes quiet without going away (the test server stops answering it): handed over within 4 s of
+    going quiet, `unreachable`, and nothing in the log;
+  - a network the user switches off: no handover.

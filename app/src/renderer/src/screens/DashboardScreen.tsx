@@ -1,3 +1,4 @@
+import { handoverMoved } from '@shared/handover'
 import {
   SPEED_HISTORY_SECONDS,
   type DownloadState,
@@ -18,7 +19,11 @@ import { useFormatSpeed, useFormatSpeedLimit } from '../hooks/useFormatSpeed'
 import { useMergeLanes } from '../hooks/useMergeLanes'
 import { useNetworkTraffic } from '../hooks/useNetworkTraffic'
 import { useNetworkUsage } from '../hooks/useNetworks'
-import { useNetworkVisuals, type ResolveNetworkVisual } from '../hooks/useNetworkVisuals'
+import {
+  useNetworkName,
+  useNetworkVisuals,
+  type ResolveNetworkVisual
+} from '../hooks/useNetworkVisuals'
 import { useSystemMerge } from '../hooks/useSystemMerge'
 import { useAppStore } from '../store/useAppStore'
 import { NETWORK_COLOR_SWATCHES } from '../theme'
@@ -165,7 +170,7 @@ function DashboardHero(): React.JSX.Element {
   const slowMode = useAppStore((store) => store.slowMode)
   const slowModeSpeed = useAppStore((store) => store.slowModeSpeed)
   const networkVisual = useNetworkVisuals()
-  const { lanes, summaries, active, progress } = useMergeLanes()
+  const { lanes, summaries, active, progress, handover } = useMergeLanes()
   const formatSpeed = useFormatSpeed()
   const running = active.running.length > 0
   const history = combinedHistory(downloads)
@@ -203,6 +208,7 @@ function DashboardHero(): React.JSX.Element {
             <Confluence
               lanes={totalLanes.length > 0 ? totalLanes : PLACEHOLDER_LANES}
               idle={traffic === undefined || totalLanes.length === 0}
+              handover={handover}
               label="Total speed, all apps"
               caption={
                 <span className="flex flex-col gap-0.5">
@@ -220,6 +226,7 @@ function DashboardHero(): React.JSX.Element {
               lanes={lanes.length > 0 ? lanes : PLACEHOLDER_LANES}
               idle={!running || lanes.length === 0}
               total={active.totalSpeed}
+              handover={handover}
               caption={
                 <span className="flex flex-col gap-0.5">
                   <span>{progress}</span>
@@ -562,6 +569,7 @@ function FailoverSection({ mergeLinks }: { mergeLinks: SystemMergeLink[] }): Rea
   const interfaces = useAppStore((store) => store.interfaces)
   const events = useAppStore((store) => store.networkEvents)
   const networkVisual = useNetworkVisuals()
+  const networkName = useNetworkName()
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 15_000)
@@ -650,7 +658,11 @@ function FailoverSection({ mergeLinks }: { mergeLinks: SystemMergeLink[] }): Rea
                   <span className="min-w-0 truncate">
                     <span className="font-medium">{name(event)}</span>{' '}
                     {lost
-                      ? `dropped, ${event.left === 0 ? 'no network left' : `${event.left} left`}`
+                      ? `dropped, ${event.left === 0 ? 'no network left' : `${event.left} left`}${
+                          event.handover
+                            ? `. ${handoverMoved(event.handover, event.handover.to.map(networkName))}`
+                            : ''
+                        }`
                       : event.change === 'recovered'
                         ? event.whileClosed
                           ? 'came back while Mergelane was closed'

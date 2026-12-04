@@ -59,6 +59,14 @@ Last updated: 2026-11-11
   - optionally, a recorded voice-over on the narration track;
   - decide whether `promo/public/captures` (26 MB of PNG) is committed or re-captured on demand.
 
+### System merge on by default; a simpler Dashboard (2026-12-04, branch `merge-default-on`)
+
+- **Done (ADR-0086):** with the helper installed, the app turns System merge on at launch and after an install unless
+  the user switched it off (saved as `systemMergeOff`); a VPN refusal or an out-of-date helper is left alone. The
+  Dashboard drops "Other apps" and "About combined speed"; the four honest limits are on the Networks screen.
+- Tests: new cases in `daemonApi.spec.ts`, `systemMerge.spec.ts` (3 new tests), `dashboard.spec.ts`,
+  `NetworksScreen.test.tsx`; tests that start from merging off now save the user's choice first.
+
 ### New features, Phase 3: handover follow-ups (2026-12-04, branch `handover-followups`, on `reports`)
 
 - **Done (ADR-0083 follow-up):** while System merge is on and something downloads, a link the helper reports `down`

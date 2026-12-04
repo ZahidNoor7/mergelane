@@ -80,25 +80,9 @@ test.describe('Dashboard @smoke', () => {
       'No network has dropped in the last week.'
     )
 
-    // No helper: system merge offers the install, and says downloads don't need it.
-    const otherApps = page.getByRole('region', { name: 'Other apps' })
-    await expect(otherApps).toContainText('Mergelane’s own downloads always use all your networks.')
-    const merge = otherApps.getByRole('region', { name: 'System merge' })
-    await expect(merge.getByText('Needs a one-time install of a small helper.')).toBeVisible()
-    await expect(merge.getByRole('button', { name: 'Install' })).toBeVisible()
-
-    // The honest limits, in the UI and not only in the README.
-    const about = page.getByRole('region', { name: 'About combined speed' })
-    for (const limit of [
-      'One connection always uses one network.',
-      'A network that drops breaks the connections on it.',
-      'Networks add speed only if they’re separate internet connections.',
-      'VPNs come first.'
-    ]) {
-      await expect(about.getByText(limit, { exact: true })).toBeVisible()
-    }
-    await expect(about).toContainText('a video call or a single-connection download won’t')
-    await expect(about).toContainText('has to reconnect')
+    // System merge and the notes on combined speed live in Networks, not here.
+    await expect(page.getByRole('region', { name: 'Other apps' })).toHaveCount(0)
+    await expect(page.getByRole('complementary', { name: 'About combined speed' })).toHaveCount(0)
 
     // The sidebar says where the window is.
     await expect(dashboardButton).toHaveAttribute('aria-current', 'page')
@@ -139,9 +123,12 @@ test.describe('Dashboard @smoke', () => {
       ratio: 1
     })
     await expect(page.getByText('Total speed, all apps', { exact: true })).toBeInViewport()
-    const about = page.getByRole('region', { name: 'About combined speed' })
-    await about.getByText('VPNs come first.').scrollIntoViewIfNeeded()
-    await expect(about.getByText('VPNs come first.')).toBeInViewport()
+    // The last section; Reports above it may still be loading and move it, so scroll again until it stays.
+    const failover = page.getByRole('region', { name: 'Failover' })
+    await expect(async () => {
+      await failover.scrollIntoViewIfNeeded()
+      await expect(failover).toBeInViewport({ timeout: 500 })
+    }).toPass()
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= document.documentElement.clientWidth
@@ -280,7 +267,7 @@ test.describe('Dashboard @smoke', () => {
 })
 
 test.describe('Dashboard with system merge @smoke', () => {
-  test('while merging is on, each link’s merged traffic is charted; off, it says where it will be', async ({
+  test('a link without internet is said under Failover, with no merge controls on the Dashboard', async ({
     mergelane
   }) => {
     const fake = await startFakeDaemon()
@@ -292,27 +279,11 @@ test.describe('Dashboard with system merge @smoke', () => {
       })
       const page = mergelane.page
       await page.getByRole('button', { name: 'Dashboard', exact: true }).click()
-      const otherApps = page.getByRole('region', { name: 'Other apps' })
-      const toggle = otherApps.getByRole('switch', { name: 'System merge' })
-      await expect(toggle).toBeChecked()
-
-      const traffic = otherApps.getByRole('region', { name: 'Merged traffic by network' })
-      const up = traffic.getByRole('listitem').filter({ hasText: 'feth10' })
-      const down = traffic.getByRole('listitem').filter({ hasText: 'feth20' })
-      await expect(up).toContainText('peak 2.5 MB/s')
-      await expect(up.getByRole('img', { name: /^feth10: 2\.5 MB\/s merged now/ })).toBeVisible()
-      await expect(down).toContainText('No internet')
       // Failover says what a link without internet means for other apps.
       await expect(page.getByRole('region', { name: 'Failover' })).toContainText(
         'System merge: feth20 has no internet, so other apps’ new connections use the other networks.'
       )
-
-      await toggle.click()
-      await expect(toggle).not.toBeChecked()
-      await expect(traffic).toBeHidden()
-      await expect(otherApps).toContainText(
-        'While it’s on, each network’s merged traffic shows here.'
-      )
+      await expect(page.getByRole('region', { name: 'Other apps' })).toHaveCount(0)
     } finally {
       await fake.close()
     }

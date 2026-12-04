@@ -208,20 +208,6 @@ export function formatDowntime(ms: number): string {
   return `${Math.round(minutes / 60)} h`
 }
 
-/** Each link's merged download traffic, a sample a second, newest last: `history` with this
- * second's sample added. A link the helper no longer reports leaves; a new one starts empty. */
-export function appendLinkSamples(
-  history: Record<string, number[]>,
-  links: { name: string; rxBps: number }[],
-  kept = SPEED_HISTORY_SECONDS
-): Record<string, number[]> {
-  const next: Record<string, number[]> = {}
-  for (const link of links) {
-    next[link.name] = [...(history[link.name] ?? []), Math.max(0, link.rxBps)].slice(-kept)
-  }
-  return next
-}
-
 /** What Mergelane's downloads brought in today, on this Mac's calendar: by each network that
  * carried part of them, with the fastest a download ran. A download counts on the day it finished,
  * or, still going, on the day it started; one that ran over midnight counts on the later day. */

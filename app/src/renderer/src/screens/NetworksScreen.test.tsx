@@ -137,6 +137,21 @@ describe('NetworksScreen', () => {
     expect(within(dock).queryByRole('button', { name: /for downloads/ })).toBeNull()
   })
 
+  it('says combined speed’s honest limits, all four, in the app and not only in the README', () => {
+    show()
+    const about = within(screen.getByRole('complementary', { name: 'About combined speed' }))
+    expect(
+      about.getAllByRole('listitem').map((item) => item.firstElementChild?.textContent)
+    ).toEqual([
+      'One connection always uses one network.',
+      'A network that drops breaks the connections on it.',
+      'Networks add speed only if they’re separate internet connections.',
+      'VPNs come first.'
+    ])
+    expect(about.getByText(/a video call or a single-connection download won’t/)).toBeTruthy()
+    expect(about.getByText(/has to reconnect/)).toBeTruthy()
+  })
+
   it('sets a network’s role for downloads, and opens its limits or all of them', async () => {
     show()
     const user = userEvent.setup()

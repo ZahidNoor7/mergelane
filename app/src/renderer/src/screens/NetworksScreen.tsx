@@ -37,6 +37,27 @@ import {
 } from '../utils/dashboard'
 import { formatDataUsage } from '../utils/format'
 
+/** README's "What to expect", in the same words: the product's honest limits, shown in the app and
+ * not only in the docs (CLAUDE.md). */
+const HONEST_LIMITS = [
+  {
+    title: 'One connection always uses one network.',
+    body: 'Combined speed needs several connections at once. Mergelane’s own downloads open several. With system merge on, other apps get faster only if they open several themselves: a video call or a single-connection download won’t.'
+  },
+  {
+    title: 'A network that drops breaks the connections on it.',
+    body: 'New connections go to the networks that are left, but a connection already open on the lost one has to reconnect, as it would without Mergelane.'
+  },
+  {
+    title: 'Networks add speed only if they’re separate internet connections.',
+    body: 'Two Wi-Fi networks from the same router, or a phone tethered to that same Wi-Fi, share one connection and won’t add speed.'
+  },
+  {
+    title: 'VPNs come first.',
+    body: 'While another VPN is on, system merge stays off, or turns itself off, and says why. Downloads in Mergelane keep working where they can.'
+  }
+]
+
 // The Networks place, from the final design (design-system/mergelane/redesign/prototype.html,
 // NetworksScreen): every network with what it's doing, its limits and its last minute; system
 // merge; the recent dropouts; and what combined speed can't do. It takes over the downloads
@@ -152,16 +173,19 @@ function NetworkList(): React.JSX.Element {
 
           <Dropouts />
 
-          <aside className="flex gap-3 rounded-[14px] bg-sunken p-4 shadow-[inset_0_0_0_1px_var(--border-subtle)]">
+          <aside
+            aria-label="About combined speed"
+            className="flex gap-3 rounded-[14px] bg-sunken p-4 shadow-[inset_0_0_0_1px_var(--border-subtle)]"
+          >
             <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-ink-2" />
-            <div className="flex max-w-[62ch] flex-col gap-1">
-              <p className="text-[13.5px] font-[620]">One connection always uses one network.</p>
-              <p className="text-[12.5px] leading-[1.6] text-ink-2">
-                Only apps that open several connections get combined speed. Mergelane’s own
-                downloads always open several; a video call or a single-connection download stays on
-                one network.
-              </p>
-            </div>
+            <ul className="flex max-w-[62ch] flex-col gap-3">
+              {HONEST_LIMITS.map((limit) => (
+                <li key={limit.title} className="flex flex-col gap-1">
+                  <p className="text-[13.5px] font-[620]">{limit.title}</p>
+                  <p className="text-[12.5px] leading-[1.6] text-ink-2">{limit.body}</p>
+                </li>
+              ))}
+            </ul>
           </aside>
         </div>
       </div>

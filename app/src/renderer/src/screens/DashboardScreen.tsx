@@ -1,10 +1,5 @@
 import { handoverMoved } from '@shared/handover'
-import {
-  SPEED_HISTORY_SECONDS,
-  type DownloadState,
-  type SystemMergeLink,
-  type SystemMergeSnapshot
-} from '@shared/types'
+import type { DownloadState, SystemMergeLink } from '@shared/types'
 import { CircleCheck, CirclePause, Gauge, Plug, Plus, TriangleAlert, Unplug } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Confluence, PLACEHOLDER_LANES } from '../components/Confluence'
@@ -12,8 +7,6 @@ import { DashboardToday } from '../components/DashboardToday'
 import { ReportsSection } from '../components/ReportsSection'
 import { UsagePanel } from '../components/UsagePanel'
 import { LimitsDialog } from '../components/LimitsDialog'
-import { Sparkline } from '../components/Sparkline'
-import { SystemMergeSection } from '../components/SystemMergeSection'
 import { ThroughputChart } from '../components/ThroughputChart'
 import { Button } from '../components/ui/button'
 import { useFormatSpeed, useFormatSpeedLimit } from '../hooks/useFormatSpeed'
@@ -27,11 +20,9 @@ import {
 } from '../hooks/useNetworkVisuals'
 import { useSystemMerge } from '../hooks/useSystemMerge'
 import { useAppStore } from '../store/useAppStore'
-import { NETWORK_COLOR_SWATCHES } from '../theme'
 import {
   activeDetail,
   activeDownloads,
-  appendLinkSamples,
   combinedHistory,
   formatDowntime,
   networkSummaries,
@@ -39,7 +30,7 @@ import {
   type NetworkEvent,
   type NetworkSummary
 } from '../utils/dashboard'
-import { formatBytes, formatPercent, formatWhen, speedTicks, wantedBytes } from '../utils/format'
+import { formatBytes, formatPercent, formatWhen, wantedBytes } from '../utils/format'
 
 const isMac = window.mergelane.platform === 'darwin'
 const PASTE_SHORTCUT = isMac ? '⌘V' : 'Ctrl+V'
@@ -49,26 +40,6 @@ const NEW_SHORTCUT = isMac ? '⌘N' : 'Ctrl+N'
 // The design's SectionTitle (prototype.html): sentence case, on a rule.
 const sectionLabelClass = 'text-[13px] font-[650] tracking-[-0.005em] text-foreground'
 const bodyClass = 'text-[12.5px] leading-[1.6] text-ink-2'
-
-/** README's "What to expect", in the same words: shown where the speeds are, not only in docs. */
-const HONEST_LIMITS = [
-  {
-    title: 'One connection always uses one network.',
-    body: 'Combined speed needs several connections at once. Mergelane’s own downloads open several. With system merge on, other apps get faster only if they open several themselves: a video call or a single-connection download won’t.'
-  },
-  {
-    title: 'A network that drops breaks the connections on it.',
-    body: 'New connections go to the networks that are left, but a connection already open on the lost one has to reconnect, as it would without Mergelane.'
-  },
-  {
-    title: 'Networks add speed only if they’re separate internet connections.',
-    body: 'Two Wi-Fi networks from the same router, or a phone tethered to that same Wi-Fi, share one connection and won’t add speed.'
-  },
-  {
-    title: 'VPNs come first.',
-    body: 'While another VPN is on, system merge stays off, or turns itself off, and says why. Downloads in Mergelane keep working where they can.'
-  }
-]
 
 function SectionHeading({
   label,
@@ -140,18 +111,6 @@ export function DashboardScreen(): React.JSX.Element {
           />
           <FailoverSection mergeLinks={merging ? snapshot.links : []} />
         </div>
-        <OtherAppsSection snapshot={snapshot} />
-        <section aria-label="About combined speed">
-          <SectionHeading label="About combined speed" />
-          <ul className="grid gap-x-8 gap-y-4 pt-4 @min-[900px]:grid-cols-2">
-            {HONEST_LIMITS.map((limit) => (
-              <li key={limit.title} className="flex max-w-[62ch] flex-col gap-1">
-                <p className="text-[13px] leading-[1.35] font-semibold">{limit.title}</p>
-                <p className={bodyClass}>{limit.body}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
       </div>
       <LimitsDialog
         open={limitsOpen}
@@ -689,141 +648,4 @@ function listOf(names: string[]): string {
   return names.length <= 1
     ? (names[0] ?? '')
     : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
-}
-
-/** System-wide merging: its switch exactly as the networks menu has it, then each link's merged
- * traffic over the last minute while it's on. */
-function OtherAppsSection({
-  snapshot
-}: {
-  snapshot: SystemMergeSnapshot | null
-}): React.JSX.Element {
-  const [seen, setSeen] = useState(snapshot)
-  const [history, setHistory] = useState<Record<string, number[]>>({})
-  const on = snapshot?.reachable === true && snapshot.state === 'on'
-  // A sample a second, as each snapshot arrives; a fresh start once merging goes off.
-  if (snapshot !== seen) {
-    setSeen(snapshot)
-    setHistory((previous) => (on && snapshot ? appendLinkSamples(previous, snapshot.links) : {}))
-  }
-
-  return (
-    <section aria-label="Other apps">
-      <SectionHeading label="Other apps" />
-      <p className={`max-w-[62ch] pt-3 ${bodyClass}`}>
-        Mergelane’s own downloads always use all your networks. System merge spreads your other
-        apps’ connections, like your browser’s, across them too.
-      </p>
-      {/* The section's own top rule would double the well's border. */}
-      <div className="mt-3 overflow-hidden rounded-lg border-[0.5px] border-border bg-card [&>*:first-child]:border-t-0">
-        <SystemMergeSection open />
-        {on && snapshot && snapshot.links.length > 0 ? (
-          <MergedTraffic links={snapshot.links} history={history} />
-        ) : (
-          snapshot?.reachable &&
-          !on && (
-            <p className="border-t-[0.5px] border-border px-4 py-3 text-[12px] text-muted-foreground">
-              While it’s on, each network’s merged traffic shows here.
-            </p>
-          )
-        )}
-      </div>
-    </section>
-  )
-}
-
-function MergedTraffic({
-  links,
-  history
-}: {
-  links: SystemMergeLink[]
-  history: Record<string, number[]>
-}): React.JSX.Element {
-  const formatSpeed = useFormatSpeed()
-  const speedUnit = useAppStore((store) => store.speedUnit)
-  const interfaces = useAppStore((store) => store.interfaces)
-  const downloads = useAppStore((store) => store.downloads)
-  const networkVisual = useNetworkVisuals()
-  const [hovered, setHovered] = useState<{ link: string; index: number } | null>(null)
-
-  // A link is one of the computer's networks, by device name: it keeps that network's color. One
-  // the window doesn't know takes the next color no network has, a gone one a download still
-  // lists included, so a network dropping doesn't repaint the links.
-  const known = new Map(
-    interfaces.map((iface) => [iface.id, networkVisual(iface.id, iface.kind, iface.displayName)])
-  )
-  const taken = new Set([
-    ...[...known.values()].map((visual) => visual.colorId),
-    ...Object.values(downloads).flatMap((download) =>
-      download.networks.map(
-        (network) => networkVisual(network.id, network.kind, network.label).colorId
-      )
-    )
-  ])
-  const spare = NETWORK_COLOR_SWATCHES.filter((swatch) => !taken.has(swatch.id))
-  let nextSpare = 0
-  const charts = links.map((link) => {
-    const visual = known.get(link.name)
-    const values = history[link.name] ?? []
-    return {
-      link,
-      values,
-      peak: Math.max(0, ...values),
-      name: visual?.name ?? link.name,
-      solid:
-        visual?.solid ??
-        (spare[nextSpare++] ?? NETWORK_COLOR_SWATCHES[links.indexOf(link) % 8]).solid
-    }
-  })
-  // One scale for every link, so their heights compare.
-  const { top } = speedTicks(Math.max(0, ...charts.map((chart) => chart.peak)), speedUnit)
-
-  return (
-    <section
-      aria-label="Merged traffic by network"
-      className="flex flex-col gap-3 border-t-[0.5px] border-border px-4 py-3"
-    >
-      <p className="text-[11.5px] text-muted-foreground">
-        Merged download traffic, last {SPEED_HISTORY_SECONDS} seconds
-      </p>
-      <ul className="grid gap-x-6 gap-y-3 @min-[900px]:grid-cols-2">
-        {charts.map(({ link, values, peak, name, solid }) => {
-          const index = hovered?.link === link.name ? hovered.index : null
-          return (
-            <li key={link.name} className="flex min-w-0 flex-col gap-1.5">
-              <div className="flex min-w-0 items-center gap-2 text-[12px]">
-                <span
-                  aria-hidden
-                  className="size-2 shrink-0 rounded-full"
-                  style={{ background: solid }}
-                />
-                <span className="truncate font-medium">{name}</span>
-                {link.state !== 'up' && (
-                  <span className="flex shrink-0 items-center gap-1 text-[var(--color-danger)]">
-                    <TriangleAlert aria-hidden className="size-3" />
-                    {link.state === 'down' ? 'No internet' : 'Checking'}
-                  </span>
-                )}
-                <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {index !== null
-                    ? `${values.length - 1 - index === 0 ? 'now' : `${values.length - 1 - index}s ago`} ${formatSpeed(values[index])}`
-                    : `peak ${formatSpeed(peak)}`}
-                </span>
-              </div>
-              <Sparkline
-                values={values}
-                top={top}
-                color={solid}
-                label={`${name}: ${formatSpeed(link.rxBps)} merged now, peak ${formatSpeed(peak)} in the last minute`}
-                hovered={index}
-                onHover={(next) =>
-                  setHovered(next === null ? null : { link: link.name, index: next })
-                }
-              />
-            </li>
-          )
-        })}
-      </ul>
-    </section>
-  )
 }

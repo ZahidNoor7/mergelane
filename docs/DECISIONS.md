@@ -3051,3 +3051,46 @@ change the app, its dependencies or its configuration.
 
 - Rendered videos are build output (`promo/out/`, ignored by git) and attach to a release or the README by hand.
 - Re-capturing needs the main checkout's development build (`app/out`, `app/node_modules`).
+
+## ADR-0086: System merge is on by default whenever the helper is installed; the Dashboard no longer shows it
+
+- Status: Accepted (2026-12-04). The owner asked for System merge to be enabled by default and for the Dashboard's
+  "Other apps" and "About combined speed" sections to go, and chose "on whenever the helper is there" over asking to
+  install the helper at first launch or only starting on at first install.
+
+### Context
+
+Until now the helper started with merging off after a restart, a logout or an update (ADR-0024). The app turned it
+back on only after an update, and only if it had been on before. A user who installed the helper had to switch System
+merge on again after every restart. The Dashboard also repeated the Networks screen's System merge controls, with a
+merged-traffic chart and the honest limits.
+
+### Decision
+
+- **On by default.** With the helper installed and answering, the app turns merging on when it starts and after
+  installing the helper (a first install too), unless the user switched System merge off.
+  - The user's choice is saved in `app-settings.json` as `systemMergeOff: true` when they switch it off, from the
+    window or the menu bar, and removed when they switch it on. Nothing else saves it.
+  - One try, never a retry loop. A refusal, such as another VPN being on, leaves merging off and the helper's own state
+    says why (CLAUDE.md, coexisting with VPNs). It is not saved as the user's choice.
+  - A helper that is not this app's version is left alone: the sidebar offers its update first.
+  - No password prompt is added. The helper is still installed only when the user asks.
+  - The helper itself is unchanged: after a restart it still starts with merging off, so crash safety (ADR-0007,
+    ADR-0024) holds. The app turns it on once it runs.
+- **The Dashboard no longer shows "Other apps" (System merge's controls and its merged-traffic chart) or "About
+  combined speed".** System merge stays in Networks › Other apps. The honest limits move to the Networks screen, all
+  four, where only the first was before, so the UI still states them (CLAUDE.md). The Dashboard's merged-traffic
+  chart had no other home and is dropped with its helper; Networks lists each network's merged traffic as text.
+- Considered: asking to install the helper at first launch. Rejected by the owner for now: it adds an administrator
+  prompt before the user has asked for System merge.
+
+### Verification
+
+- `daemonApi.spec.ts`: `turnOnByDefault` turns on only an installed helper that is off, of this version, when the user
+  didn't switch it off, and gives up on a refusal.
+- `systemMerge.spec.ts`: on at launch; switched off, it stays off at the next launch and the setting is saved; switched
+  on, the next launch turns it on; a VPN refusal at launch leaves it off with one try and saves nothing; without the
+  helper nothing is asked. Tests that start from merging off save the user's choice first.
+- `dashboard.spec.ts`: no "Other apps" or "About combined speed" on the Dashboard; Failover still says when a link
+  has no internet. `NetworksScreen.test.tsx`: the four limits on Networks.
+

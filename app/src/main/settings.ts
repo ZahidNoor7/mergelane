@@ -160,6 +160,7 @@ function sanitizeSettings(parsed: unknown): AppSettings {
   if (parsed.catchFreshLinks === false) settings.catchFreshLinks = false
   if (parsed.keepAwake === false) settings.keepAwake = false
   if (parsed.weeklyReport === true) settings.weeklyReport = true
+  if (parsed.systemMergeOff === true) settings.systemMergeOff = true
   if (
     typeof parsed.weeklyReportSent === 'string' &&
     /^\d{4}-\d{2}-\d{2}$/.test(parsed.weeklyReportSent)

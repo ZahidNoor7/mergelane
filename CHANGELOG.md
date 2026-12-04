@@ -5,6 +5,14 @@ All notable changes to Mergelane are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **System merge is on by default.** Once Mergelane's helper is installed, Mergelane turns System merge on each time
+  it starts, after a restart too, unless you switched it off yourself. While another VPN is on it stays off and says
+  why.
+- **A simpler Dashboard.** System merge's controls and the notes on combined speed are no longer on the Dashboard.
+  They are under Networks, which now lists all four notes.
+
 ### Added
 
 - **When a network drops mid-download, the others take over its part at once.** The pieces it was fetching go

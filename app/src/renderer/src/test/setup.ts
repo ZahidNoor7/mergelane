@@ -22,8 +22,15 @@ const initialState: InitialState = {
   glassLook: 'clear',
   solidGlass: false,
   menuBarSpeed: true,
+  menuBarSpeedText: 'auto',
   notifyWhenDone: true,
   offerCopiedLinks: false,
+  catchFreshLinks: true,
+  keepAwake: true,
+  weeklyReport: false,
+  afterQueue: 'nothing',
+  historyKeep: 'forever',
+  duplicateCheck: 'both',
   captureRules: DEFAULT_CAPTURE_RULES,
   routing: DEFAULT_ROUTING
 }

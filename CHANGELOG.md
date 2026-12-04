@@ -5,6 +5,128 @@ All notable changes to Mergelane are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **When a network drops mid-download, the others take over its part at once.** The pieces it was fetching go
+  straight to the networks still connected, which also open its connections, so the download carries on without a
+  pause. A network that stays connected but stops getting anything through is noticed within a couple of seconds
+  instead of up to 20, or at once when System merge's helper finds it can't reach the internet. The speed diagram shows the pieces moving across for a few seconds, with how many moved and how
+  fast, and the list of recent network dropouts keeps it.
+
+- **History: every download you've started, in one place.** A new History place in the sidebar lists every download,
+  including ones you removed from the list or stopped, says when a file was moved or deleted, and downloads anything
+  again from its link. Search by name, site or link, and show only what's on disk, out of the list or missing. It
+  stays on this Mac; Settings › Downloads says how long it's kept (forever, a year or 30 days) and can clear it. Signed
+  links are kept sealed in your keychain.
+
+- **Reports on the Dashboard.** See what each network downloaded over the last 7 days, 30 days or 12 weeks, the
+  busiest day, the fastest merged speed and how much time merging saved you against your fastest single network.
+  Point at a bar, or use the arrow keys, to read a day or week. Export CSV saves the range as a spreadsheet, and "A
+  summary every Monday morning" sends a notification with last week's total, each network's share and the time saved.
+  A finished download's details show the time merging saved it, once that is over 30 seconds. Everything stays on this
+  Mac, in the same file as your download history.
+
+- **A warning before you download something you already have.** New download says when a link is one you've
+  downloaded before, or are downloading now, and offers Show in Finder or Show in list; the button then reads Download
+  again. It also spots the same file offered by another site, when that site publishes the file's SHA-256, and the
+  same torrent whatever link it came by. Settings › Downloads › "Duplicates and history" sets it to Off, Same link, or
+  Link or file.
+
+- **Downloads survive crashes, force quits and power cuts with seconds lost, not minutes.** Progress is saved every
+  2 seconds, and each save is flushed to the drive before it counts. Downloads that were running when Mergelane
+  quit, or crashed, carry on by themselves the next time it opens, from their last save; ones you paused stay
+  paused. After a crash, a note at the top of Downloads says how many came back and how much is fetched again. A download's details show when its progress was
+  last saved, and Settings › Downloads › "If something goes wrong" says it is always on.
+- **A link that stops working no longer fails the download.** When a signed link expires mid-download, the download
+  stops at once where it got to and asks for a fresh link. Paste one in its details, or click the download again in
+  your browser, and it carries on from where it stopped, once Mergelane has checked it is the same file. A link to
+  another file is refused. "Pick up fresh links from the browser" in Settings › Downloads turns the browser part off.
+- **When the queue finishes, your Mac can sleep or shut down.** Choose it in Settings › General › "When the queue
+  finishes". A 60-second countdown comes first, which you can cancel, and apps with unsaved work can still stop a
+  shutdown. Keeping the Mac awake while downloading is now a setting there too (on by default).
+
+### Changed
+
+- **Choosing a torrent's files is quicker.** The list shows each folder inside the torrent with its own tick, says how
+  many files are chosen and their size as you go, and has a Videos only button. A download's details say that pieces
+  shared with a skipped file are still fetched.
+
+## [0.7.0] - 2026-11-24
+
+A smaller, up-to-date Mergelane: about 210 MB less on disk, Electron 45 and Go 1.27.4 underneath, and browser
+extension settings that look like the rest of Mergelane.
+
+### Changed
+
+- **Mergelane takes about 210 MB less disk space.** The app carried a second, unused copy of the libraries its
+  window is drawn with, a second copy of the browser extension, the extension's build files and Mergelane's own
+  tests. Only what the app runs is packed now, and the build fails if anything else gets in.
+- **The browser extension's settings look like Mergelane's,** and its two pages are one place: Downloads and Ad
+  blocking sit at the top of both, and each opens the other in the same tab. The ad-blocking settings use
+  Mergelane's fonts, colours and controls. The extension's own page shows at the top whether it reaches Mergelane,
+  and says when Mergelane's settings have turned off sending downloads. The extension is now 1.2.0.
+- **Electron 45** (Chromium 156, Node.js 24.22), up from Electron 44. Saved sign-ins and your news server's password
+  are sealed in the Keychain without holding up the app, and the ones saved by earlier versions still open.
+
+### Security
+
+- **Electron 45 includes the fixes for two Electron advisories:** pointer-lock permission requests that could be
+  credited to the wrong frame (GHSA-x562-297c-g43g), and the compromised eMudhra intermediate certificates
+  (GHSA-jr5w-w6x2-84p9).
+- **The system-wide helper is built with Go 1.27.4** and newer networking libraries (gVisor's network stack,
+  golang.org/x/net 0.63, golang.org/x/sys 0.50). Go 1.27.4 fixes a crash in Go's web server (GO-2026-6859), which
+  the helper uses only for its optional, local-only profiler; the x/net update clears seven advisories in code the
+  helper doesn't use.
+- **Newer versions of the libraries Mergelane is built with,** which clear advisories in its build tools, and
+  release builds on Node.js 24, whose npm runs install scripts only for the few packages Mergelane lists as needing
+  them. Nothing you can see changes.
+
+## [0.6.0] - 2026-11-17
+
+Your Mac's total speed on the Dashboard, a menu under the menu bar icon, and speeds in the unit you choose,
+everywhere.
+
+### Added
+
+- **A menu under the menu bar icon.** Click Mergelane's icon in the menu bar to see the merged download and upload,
+  a bar of each network's share, and every network's own speeds with what it brought in today. From there you can
+  open Mergelane, pause all downloads, start a new download, open Settings or quit, with the mouse, the arrow keys
+  or ⌘O, ⌘N, ⌘, and ⌘Q. It opens over apps in full screen too, which 0.5.1's menu didn't.
+- **The Dashboard shows your Mac's total speed, all apps.** Each network shows everything crossing it, in and out,
+  from every app, even when nothing is downloading, and says how much of it is Mergelane's downloads. "Last minute,
+  all apps" beside it charts the same total. The Downloads view shows the download speed alone. No helper needed.
+  Mac only for now.
+- **The speed sits on a frosted card over the lanes**, easy to read on every theme, Liquid Glass included, with how
+  many times faster than your fastest network the merged speed is. Each network shows its share, and pointing at
+  one picks its lane out.
+- **KB/s as a speed unit**, beside MB/s and Mbps (Settings › General). The unit you choose is the only one shown,
+  everywhere: the window, the Dashboard, Downloads, the speed test, limits, charts, the menu bar and its menu.
+
+### Changed
+
+- **Speeds count in 1,000s, as macOS does**, so 8 Mbps is exactly 1 MB/s and 1,000 KB/s. Mbps always shows Mbps (no
+  more switching to Kbps), KB/s always shows KB/s, and MB/s always shows MB/s ("0.05 MB/s" for a slow speed). MB/s
+  figures read about 5% higher than before for the same speed.
+- **The menu bar shows download and upload together**, in one unit: "↓27.9 ↑2.8 MB/s". By default the speed shows
+  only while 2 or more networks are connected, so with one network you see just the icon. Choose Always or Never in
+  Settings › General, or flip "Speed beside the icon" in the menu.
+- **The menu bar shows your whole Mac's speeds while System merge is on**, from every app, not only Mergelane's own
+  downloads: how fast each network is receiving and sending, added up. With System merge off, it shows Mergelane's
+  downloads and torrent uploads. Windows is unchanged.
+- **Clearer wording in Networks.** System merge and its options say plainly what they do, networks are called by
+  their names (Wi-Fi, iPhone USB) instead of en0 or en7, and the number after each network's speed now says
+  "connections".
+
+## [0.5.1] - 2026-11-17
+
+Mergelane now runs on macOS 13 Ventura and later, not only macOS 27.
+
+### Changed
+
+- **Mergelane now runs on macOS 13 Ventura and later**, not only macOS 27, still on Apple silicon (M1 or later). macOS
+  13 is the oldest that the app's foundations (Electron and Go) still support with security fixes. Mergelane's own
+  FFmpeg is now built for macOS 13, and building the app checks that every program inside it runs there.
+
 ## [0.5.0] - 2026-11-14
 
 A speed test for your networks, ad blocking in the browser extension, and ping that tells the truth while system

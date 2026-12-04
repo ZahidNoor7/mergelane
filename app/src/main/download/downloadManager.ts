@@ -1,10 +1,11 @@
 import { trashDownload } from './trashDownload'
 import { describeError } from '../../shared/errors'
+import type { Handover } from '../../shared/handover'
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import type { BrowserWindow } from 'electron'
-import { app, Notification, powerSaveBlocker, safeStorage, shell } from 'electron'
+import { app, Notification, powerSaveBlocker, shell } from 'electron'
 import { scheduleWindow } from '../../shared/downloadSchedule'
 import { nextStartCheck, parseWhen } from '../../shared/startAt'
 import { IpcChannels } from '../../shared/ipc-channels'
@@ -48,12 +49,39 @@ import {
   type TorrentTrackersResult
 } from '../../shared/types'
 import { routeFor } from '../../shared/routing'
+import { saveCheckpoint } from '../../shared/journal'
+import { fileNameOfLink, LINK_EXPIRED_MESSAGE } from '../../shared/linkExpiry'
+import { formatPercent } from '../../shared/speedText'
+import { isAfterQueue, queueEndAfter, type AfterQueue, type QueueEnd } from '../../shared/queueEnd'
+import { powerDown } from '../power'
+import {
+  checkpointDelay,
+  recoveryNote,
+  type RecoveryNote,
+  type RestoredDownload
+} from '../../shared/recovery'
+import { flushFolder, writeFlushed } from '../durableFile'
+import { Session } from '../session'
 import { byRole, networkStatuses, roleOf } from '../../shared/networkRoles'
 import { mergeTrackers, normalizeTrackerUrl } from '../../shared/torrentTrackers'
 import { Limits } from '../network/limits'
 import { loadSettings } from '../settings'
-import { addToHistory, findInHistory, removeFromHistory } from './history'
+import {
+  addToHistory,
+  findInHistory,
+  pruneHistory,
+  recordRemoved,
+  recordSha256,
+  recordStart,
+  removeFromHistory
+} from '../store/historyStore'
+import { closeDatabase } from '../store/database'
+import { UsageRecorder } from '../store/usageStore'
+import { hashFile } from './fileHash'
+import type { DuplicateCandidate } from '../../shared/duplicates'
+import { hostOf, isHistoryKeep, plainLink, type HistoryKeep } from '../../shared/history'
 import { testKnobs, testRecord, testStreamsPerNetwork } from '../testKnobs'
+import { otherPagesListening, sendToOtherPages } from '../otherPages'
 import { DownloadFile } from './downloadFile'
 import { compareSamples, HttpTransfer, pickedStreams, splittable } from './httpTransfer'
 import { normalizeEtag } from './fileVersion'
@@ -83,6 +111,7 @@ import {
 } from './nzb/nzbFile'
 import { NzbTransfer } from './nzb/nzbTransfer'
 import { loadUsenetServer, USENET_OFF, usenetEnabled } from './nzb/usenetServer'
+import { sealText, unsealText } from '../secrets'
 import { StreamDestination } from './stream/streamDestination'
 import {
   planStreamBlocks,
@@ -155,6 +184,10 @@ interface RuntimeFields {
   peakReadings: { time: number; bytes: number }[]
   /** Changes asked of a torrent's choice of files, counted: only the latest applies. */
   fileChoices: number
+  /** How long its last routine save took: a slow drive is saved to less often (checkpointDelay). */
+  lastSaveMs?: number
+  /** Paused by a quit, not by the user: saved so the next launch carries it on (resumeAtLaunch). */
+  resumeAtLaunch?: boolean
 }
 
 interface HttpDownloadRuntime extends RuntimeFields, HttpTransferTarget {
@@ -189,6 +222,9 @@ interface PersistedDownloadBase {
   /** Kept apart from requestPayload, sealed (see sealBrowser). */
   browser?: string
   customTrackers?: string[]
+  /** It was running when Mergelane quit, which paused it: it carries on at the next launch
+   * (ADR-0077, plan D6). Unset for one the user paused. */
+  resumeAtLaunch?: boolean
 }
 
 type PersistedState =
@@ -208,42 +244,33 @@ type PersistedDownload = PersistedDownloadBase & {
 } & SavedBlocks
 
 /** Cookies are never written in the clear. Without a keychain (Linux falls back to a fixed key)
- * they aren't saved at all, and a download resumed after a restart goes without them. */
-function sealBrowser(browser: BrowserContext): string | undefined {
-  if (!safeStorage.isEncryptionAvailable()) return undefined
-  if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') {
-    return undefined
-  }
-  // The keychain can refuse; the download is still saved, it just won't keep the sign-in.
-  try {
-    return safeStorage.encryptString(JSON.stringify(browser)).toString('base64')
-  } catch {
-    return undefined
-  }
-}
+ * they aren't saved at all, and a download resumed after a restart goes without them. The
+ * keychain can refuse too; the download is still saved, it just won't keep the sign-in. Sealed
+ * again from memory on every save, so a key Electron has replaced is never used for long. */
+const sealBrowser = (browser: BrowserContext): Promise<string | undefined> =>
+  sealText(JSON.stringify(browser))
 
-function unsealBrowser(sealed: string): BrowserContext | undefined {
+async function unsealBrowser(sealed: string): Promise<BrowserContext | undefined> {
+  const opened = await unsealText(sealed)
+  if (!opened) return undefined
   try {
-    return (
-      browserContextFrom(JSON.parse(safeStorage.decryptString(Buffer.from(sealed, 'base64')))) ??
-      undefined
-    )
+    return browserContextFrom(JSON.parse(opened.text)) ?? undefined
   } catch {
     return undefined
   }
 }
 
 /** A finished download drops its cookies: nothing will ask the server for it again. */
-function savedRequest(
+async function savedRequest(
   runtime: DownloadRuntime
-): Pick<PersistedDownloadBase, 'requestPayload' | 'browser'> {
+): Promise<Pick<PersistedDownloadBase, 'requestPayload' | 'browser'>> {
   if ((runtime.kind !== 'http' && runtime.kind !== 'stream') || !runtime.requestPayload.browser) {
     return { requestPayload: runtime.requestPayload }
   }
   const { browser, ...requestPayload } = runtime.requestPayload
   return {
     requestPayload,
-    browser: runtime.state.status === 'completed' ? undefined : sealBrowser(browser)
+    browser: runtime.state.status === 'completed' ? undefined : await sealBrowser(browser)
   }
 }
 
@@ -259,9 +286,8 @@ const SET_ASIDE: ReadonlySet<NetworkStatus> = new Set(['off', 'routed', 'standby
 
 /** How often a running download takes stock (see run). */
 const TICK_MS = 500
-// Syncing a growing file can briefly monopolize a slow destination drive. Keep recovery
-// checkpoints independent of UI updates; pause and publication still force an immediate sync.
-const CHECKPOINT_INTERVAL_MS = 15_000
+// A running download's progress is saved every 2 seconds (shared/recovery.ts), less often on a
+// drive that is slow to flush. Pause and publication still save at once.
 
 // The peak is the best speed held this many seconds: longer than a start's burst (an ISP's burst
 // allowance, every connection ramping up at once), which isn't the line's speed.
@@ -397,6 +423,13 @@ const isNotFound = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
 
 /** A manifest this version writes, for the download in folder `id`. */
+/** A torrent download's info hash, what tells the same torrent again (ADR-0081). */
+function infoHashOf(runtime: DownloadRuntime): string | undefined {
+  return runtime.kind === 'torrent' && runtime.requestPayload.kind === 'torrent'
+    ? runtime.requestPayload.infoHash
+    : undefined
+}
+
 function isCurrentManifest(value: unknown, id: string): value is PersistedDownload {
   const manifest = value as Partial<PersistedDownload> | null
   return manifest?.version === 7 && manifest.state?.id === id
@@ -471,6 +504,20 @@ export class DownloadManager {
   private networkPreferences: NetworkPreferences = {}
   /** The powerSaveBlocker keeping the computer awake while a download runs (see keepAwake). */
   private awakeBlocker: number | null = null
+  /** This launch's record of whether it quit cleanly (main/session.ts); set once restored. */
+  private session?: Session
+  /** After a crash: what the Downloads screen says about it, until dismissed. */
+  private recovery: RecoveryNote | null = null
+  /** Settings › General › Keep the computer awake while downloading (ADR-0079). */
+  private keepAwakeOn = true
+  /** Settings › Downloads › Keep download history (ADR-0080). */
+  private historyKeep: HistoryKeep = 'forever'
+  private pruneTimer?: NodeJS.Timeout
+  /** Settings › General › When the queue finishes (ADR-0079). */
+  private afterQueue: AfterQueue = 'nothing'
+  /** The countdown to sleep or shut down, once the queue has finished; null when there is none. */
+  private queueEnd: QueueEnd | null = null
+  private queueEndTimer?: NodeJS.Timeout
   /** How many downloads may run at once; the rest wait, queued (see pump). */
   private downloadsAtOnce = DOWNLOADS_AT_ONCE.default
   /** The Usenet switch, as last saved: while it's off, queued NZBs wait rather than start. */
@@ -481,11 +528,16 @@ export class DownloadManager {
   private routing: DownloadRouting = DEFAULT_ROUTING
   /** Speed and data limits, for every download together. */
   readonly limits = new Limits(() => this.limitsChanged())
+  /** Each day's bytes per network and time saved by merging, for Reports (ADR-0082). */
+  readonly usage = new UsageRecorder((id) => this.networks.find(id))
+  /** A download's handover after a network dropped (ADR-0083), for the dropouts log. */
+  onHandover: ((handover: Handover) => void) | null = null
 
   constructor(
     private getWindow: () => BrowserWindow | null,
     private networks: NetworkMonitor
   ) {
+    this.limits.onReceived = (networkId, bytes, at) => this.usage.received(networkId, bytes, at)
     this.initialization = Promise.all([
       this.restorePersistedDownloads(),
       this.limits.loaded,
@@ -511,6 +563,22 @@ export class DownloadManager {
       if (runtime.state.status === 'downloading') total += runtime.state.speedBytesPerSec || 0
     }
     return total
+  }
+
+  /** Bytes a second every torrent is sending right now, together: the upload the menu bar shows
+   * (main/menuBar.ts, ADR-0067). */
+  totalUploadSpeed(): number {
+    let total = 0
+    for (const runtime of this.runtimes.values()) {
+      const state = runtime.state
+      if (state.kind === 'torrent') total += state.uploadSpeedBytesPerSec || 0
+    }
+    return total
+  }
+
+  /** The computer's networks as last seen (NetworkMonitor); none until the first look. */
+  currentNetworks(): NetworkInterfaceInfo[] {
+    return this.networks.current ?? []
   }
 
   /** How many downloads are currently downloading or queued. */
@@ -543,6 +611,20 @@ export class DownloadManager {
     const previousPreferences = this.networkPreferences
     this.networkPreferences = settings.networkPreferences ?? {}
     this.notifyWhenDone = settings.notifyWhenDone !== false
+    this.keepAwakeOn = settings.keepAwake !== false
+    const keep = isHistoryKeep(settings.historyKeep) ? settings.historyKeep : 'forever'
+    // At launch, whenever the setting changes, and once a day: what's past it is forgotten.
+    if (keep !== this.historyKeep || !this.pruneTimer) {
+      this.historyKeep = keep
+      void this.pruneHistoryNow()
+      clearInterval(this.pruneTimer)
+      this.pruneTimer = setInterval(() => void this.pruneHistoryNow(), 86_400_000)
+      this.pruneTimer.unref()
+    }
+    this.afterQueue = isAfterQueue(settings.afterQueue) ? settings.afterQueue : 'nothing'
+    // Turned to Do nothing while a countdown runs: it stops.
+    if (this.afterQueue === 'nothing' && this.queueEnd) this.cancelQueueEnd()
+    this.keepAwake()
     this.routing = settings.routing ?? DEFAULT_ROUTING
     this.downloadSchedule = settings.downloadSchedule
     this.scheduleLoaded = true
@@ -844,9 +926,15 @@ export class DownloadManager {
       downloadsOn: (networkId) => this.httpDownloadsOn(networkId),
       reconcile: () => this.reconcile(runtime),
       failDownload: (message, discard) => this.failDownload(runtime, message, discard),
+      expireLink: () => this.expireLink(runtime),
       failNetwork: (network, message) => this.failNetwork(runtime, network, message),
       scheduleUpdate: () => this.scheduleUpdate(runtime),
-      getProxyForInterface: (networkId) => this.networkPreferences[networkId]?.proxy
+      getProxyForInterface: (networkId) => this.networkPreferences[networkId]?.proxy,
+      handedOver: (handover) => {
+        runtime.state.handover = handover
+        this.scheduleUpdate(runtime)
+        this.onHandover?.(handover)
+      }
     }
     const runtime: HttpDownloadRuntime = Object.assign(target, this.runtimeFields(), {
       kind: 'http' as const,
@@ -976,6 +1064,10 @@ export class DownloadManager {
   }
 
   private async restorePersistedDownloads(): Promise<void> {
+    // Read before anything is restored: whether the last launch quit cleanly decides whether the
+    // downloads it left running start again on their own.
+    this.session = await Session.open().catch(() => undefined)
+    this.session?.startHeartbeat(() => this.runningBytes())
     let entries: string[]
     try {
       entries = await readdir(this.downloadsRoot())
@@ -984,9 +1076,25 @@ export class DownloadManager {
     }
 
     const restored: DownloadRuntime[] = []
+    /** What each one's save said, by download: what tells a crash and what it cost. */
+    const found = new Map<
+      DownloadRuntime,
+      Omit<RestoredDownload, 'savedBytes'> & {
+        wasQueued: boolean
+        pausedByQuit: boolean
+        queuedAt?: number
+      }
+    >()
     await Promise.all(
       entries.map(async (id) => {
-        await rm(`${this.manifestPath(id)}.tmp`, { force: true }).catch(() => {})
+        const temporaryPath = `${this.manifestPath(id)}.tmp`
+        // A save writes and flushes its temporary file whole before renaming it into place. A
+        // power cut can stop it at the rename, which leaves the manifest garbled or missing and
+        // the temporary one complete and newer: then that is the one to read.
+        const temporary: unknown = await readFile(temporaryPath, 'utf-8')
+          .then((text) => JSON.parse(text) as unknown)
+          .catch(() => undefined)
+        await rm(temporaryPath, { force: true }).catch(() => {})
         let persisted: unknown
         try {
           persisted = JSON.parse(await readFile(this.manifestPath(id), 'utf-8'))
@@ -994,17 +1102,28 @@ export class DownloadManager {
           // No manifest, or a garbled one: nothing can bring it back. Any other read error (a
           // drive not mounted, a permission) may pass, and is left for the next launch.
           if (error instanceof SyntaxError || isNotFound(error)) {
-            await this.discardUnrestorable(id, undefined)
+            if (isCurrentManifest(temporary, id)) persisted = temporary
+            else return this.discardUnrestorable(id, undefined)
+          } else {
+            return
           }
-          return
         }
         // Another version's, which this one doesn't read: rc.1–rc.9 kept parts in a folder of
         // their own (manifest version 2), later ones a different layout. Cleared, not kept forever.
         if (!isCurrentManifest(persisted, id)) return this.discardUnrestorable(id, persisted)
         try {
           const runtime = await this.restoreOne(id, persisted)
-          if (runtime) restored.push(runtime)
-          else await this.discardUnrestorable(id, persisted)
+          if (runtime) {
+            restored.push(runtime)
+            found.set(runtime, {
+              id,
+              wasDownloading: persisted.state.status === 'downloading',
+              wasQueued: persisted.state.status === 'queued',
+              pausedByQuit: persisted.resumeAtLaunch === true,
+              queuedAt: persisted.state.queuedAt,
+              savedAt: persisted.savedAt
+            })
+          } else await this.discardUnrestorable(id, persisted)
         } catch {
           // As above: left for a launch where it can be read.
         }
@@ -1026,6 +1145,40 @@ export class DownloadManager {
         .map((runtime) => this.removePersistedDownload(runtime, false))
     )
 
+    // The downloads that were running when Mergelane stopped, crashed or quit, and those waiting
+    // their turn, take their turns again from their last save, in their old order (ADR-0077, plan
+    // D6). One the user paused stays paused. Only a crash gets the note.
+    const unfinished = kept.filter((runtime) => runtime.state.status !== 'completed')
+    const note = recoveryNote(
+      this.session?.previous,
+      unfinished.flatMap((runtime) => {
+        const save = found.get(runtime)
+        if (!save) return []
+        const { id, wasDownloading, savedAt } = save
+        return [{ id, wasDownloading, savedAt, savedBytes: runtime.state.bytesDownloaded }]
+      })
+    )
+    this.recovery = note ?? null
+    const waiting = unfinished.filter(
+      (runtime) => found.get(runtime)?.wasQueued && runtime.state.status === 'paused'
+    )
+    const running = unfinished
+      .filter((runtime) => {
+        const save = found.get(runtime)
+        return (save?.wasDownloading || save?.pausedByQuit) && runtime.state.status === 'paused'
+      })
+      .sort((a, b) => a.state.startedAt - b.state.startedAt)
+    // The running ones go first, as they were; the waiting ones keep their places behind them.
+    const first = Math.min(Date.now(), ...waiting.map((r) => found.get(r)?.queuedAt ?? Infinity))
+    running.forEach((runtime, index) => {
+      runtime.state.status = 'queued'
+      runtime.state.queuedAt = first - running.length + index
+    })
+    for (const runtime of waiting) {
+      runtime.state.status = 'queued'
+      runtime.state.queuedAt = found.get(runtime)?.queuedAt ?? runtime.state.startedAt
+    }
+
     await Promise.all(
       kept.map(async (runtime) => {
         if (runtime.state.status === 'completed' && runtime.publicationIdentity) {
@@ -1040,7 +1193,11 @@ export class DownloadManager {
         this.runtimes.set(runtime.state.id, runtime)
         // Finished before the relaunch (or found to be): history keeps it from here.
         if (runtime.state.status === 'completed') await this.moveToHistory(runtime)
-        else await this.persistNow(runtime)
+        else {
+          await this.persistNow(runtime)
+          // One started before history was kept gets its entry now (ADR-0080).
+          void recordStart(runtime.state, infoHashOf(runtime)).catch(() => {})
+        }
       })
     )
   }
@@ -1093,11 +1250,42 @@ export class DownloadManager {
     await this.removePersistedDownload(runtime, false)
     this.updateTaskbarProgress()
     this.historyChanged()
+    // One file: its SHA-256 worked out now, for telling a duplicate later (ADR-0081). A folder (a
+    // torrent's, an NZB's) has none to compare with what a site publishes.
+    if (runtime.kind === 'http' || runtime.kind === 'stream') {
+      const { id, destinationPath } = runtime.state
+      void hashFile(destinationPath)
+        .then((sha256) => recordSha256(id, sha256))
+        .catch(() => {})
+    }
+  }
+
+  /** The downloads in the list, unfinished, that a new one could be the same as (ADR-0081). */
+  liveCandidates(): DuplicateCandidate[] {
+    return [...this.runtimes.values()]
+      .filter((runtime) => ['downloading', 'paused', 'queued'].includes(runtime.state.status))
+      .sort((a, b) => b.state.startedAt - a.state.startedAt)
+      .map((runtime) => {
+        const { state } = runtime
+        const infoHash = infoHashOf(runtime)
+        return {
+          id: state.id,
+          kind: state.kind,
+          name: state.fileName,
+          link: plainLink(state.url),
+          host: hostOf(state.url),
+          size: state.totalBytes,
+          live: true,
+          percent: formatPercent(state.bytesDownloaded, state.totalBytes),
+          ...(infoHash && { infoHash })
+        }
+      })
   }
 
   private historyChanged(): void {
     const window = this.getWindow()
     if (window && !window.isDestroyed()) window.webContents.send(IpcChannels.historyChanged)
+    sendToOtherPages(IpcChannels.historyChanged)
   }
 
   /** Forgets every finished download. Their files are the user's: they stay. */
@@ -1121,7 +1309,7 @@ export class DownloadManager {
     const requestPayload: StartDownloadRequest =
       (persisted.requestPayload.kind === 'http' || persisted.requestPayload.kind === 'stream') &&
       typeof persisted.browser === 'string'
-        ? { ...persisted.requestPayload, browser: unsealBrowser(persisted.browser) }
+        ? { ...persisted.requestPayload, browser: await unsealBrowser(persisted.browser) }
         : persisted.requestPayload
     const saved: SavedBlocks = { progress: persisted.progress, complete: persisted.complete }
     let state: DownloadState
@@ -1450,7 +1638,8 @@ export class DownloadManager {
         startedAt: Date.now(),
         ...(requestPayload.browser && {
           fromBrowser: requestPayload.browser.name ?? 'your browser'
-        })
+        }),
+        ...(requestPayload.browser?.referer && { pageUrl: requestPayload.browser.referer })
       }
       runtime = this.newHttpRuntime(
         state,
@@ -1469,6 +1658,8 @@ export class DownloadManager {
     runtime.state.scheduled = this.downloadSchedule?.enabled || undefined
     this.runtimes.set(id, runtime)
     await this.persistNow(runtime)
+    // In History from now on, whatever becomes of it (ADR-0080).
+    void recordStart(runtime.state, infoHashOf(runtime)).catch(() => {})
     this.pushUpdate(runtime)
     if (room) this.begin(runtime)
     if (when?.kind === 'at') this.armStartTimer()
@@ -1699,7 +1890,7 @@ export class DownloadManager {
   async relink(
     id: string,
     url: string,
-    given?: { probe?: HttpProbeResult; browser?: BrowserContext }
+    given?: { probe?: HttpProbeResult; browser?: BrowserContext; announce?: boolean }
   ): Promise<void> {
     const runtime = this.runtimes.get(id)
     if (runtime?.kind !== 'http') throw new Error('Only web downloads support replacing a link.')
@@ -1728,7 +1919,7 @@ export class DownloadManager {
     runtime: HttpDownloadRuntime,
     url: string,
     replaceable: () => boolean,
-    given?: { probe?: HttpProbeResult; browser?: BrowserContext }
+    given?: { probe?: HttpProbeResult; browser?: BrowserContext; announce?: boolean }
   ): Promise<void> {
     // A fresh link from the same site usually needs the same sign-in, so the old one carries over
     // unless the browser sent a new one.
@@ -1737,6 +1928,13 @@ export class DownloadManager {
     if (probe.kind !== 'http') throw new Error('That isn’t a link to a file')
     const { totalBytes } = runtime.state
     if ((probe.totalBytes ?? 0) !== totalBytes) {
+      // Another name as well as another size: plainly another file (the design's FreshLinkPanel).
+      const named = probe.suggestedFileName || fileNameOfLink(probe.finalUrl)
+      if (named && named !== runtime.requestPayload.suggestedFileName) {
+        throw new Error(
+          `That link is for ${named}, not this download. Add it as a new download instead.`
+        )
+      }
       throw new Error(
         `That link is to a different file: ${formatGigabytes(probe.totalBytes ?? 0)}, not ${formatGigabytes(totalBytes)}`
       )
@@ -1759,9 +1957,27 @@ export class DownloadManager {
     if (!replaceable()) throw new Error('The download changed while its new link was checked.')
     runtime.requestPayload.url = probe.finalUrl
     runtime.requestPayload.browser = browser
+    // The fresh link's labels, so its answers read as the version this download is of.
+    runtime.requestPayload.etag = probe.etag
+    runtime.requestPayload.lastModified = probe.lastModified
+    runtime.transfer.acceptVersion?.({
+      etag: probe.etag,
+      lastModified: probe.lastModified,
+      totalBytes: probe.totalBytes ?? totalBytes
+    })
     runtime.state.url = probe.finalUrl
+    runtime.state.relinked = { at: Date.now(), fromBytes: runtime.state.bytesDownloaded }
     await this.persistNow(runtime)
     this.resume(runtime.state.id)
+    // Handed over by the browser, with no dialog to say so: a notification does.
+    if (given?.announce) {
+      const percent = formatPercent(runtime.state.bytesDownloaded, totalBytes)
+      this.notify(
+        'Carrying on with the fresh link',
+        `${runtime.state.fileName}: same file, so it continues from ${percent}%.`,
+        runtime.state.id
+      )
+    }
   }
 
   private async compareWithDisk(
@@ -1788,24 +2004,30 @@ export class DownloadManager {
     }
   }
 
-  /** A failed download this link looks like the same file as: same name, size and strong ETag.
-   * Only a suggestion for the user, who decides; relink then compares the bytes. */
-  failedMatch(probe: HttpProbeResult): { id: string; fileName: string } | undefined {
+  /** A failed download this link looks like the same file as: same name and size, and the same
+   * strong ETag unless its link stopped working (a fresh signed link often comes with another).
+   * `expired` says which. relink compares the bytes either way, before anything is written. */
+  failedMatch(
+    probe: HttpProbeResult
+  ): { id: string; fileName: string; expired: boolean } | undefined {
     const strong = (etag: string | null): etag is string => etag !== null && !/^W\//i.test(etag)
-    if (!strong(probe.etag) || !probe.totalBytes) return undefined
-    const etag = normalizeEtag(probe.etag)
+    if (!probe.totalBytes) return undefined
     for (const runtime of this.runtimes.values()) {
       if (runtime.kind !== 'http' || runtime.state.status !== 'error') continue
       const { requestPayload: request, state } = runtime
       if (
-        state.resumable !== false &&
-        state.totalBytes === probe.totalBytes &&
-        request.suggestedFileName === probe.suggestedFileName &&
-        strong(request.etag) &&
-        normalizeEtag(request.etag) === etag
+        state.resumable === false ||
+        state.totalBytes !== probe.totalBytes ||
+        request.suggestedFileName !== probe.suggestedFileName
       ) {
-        return { id: state.id, fileName: state.fileName }
+        continue
       }
+      const expired = state.problem?.kind === 'link-expired'
+      const sameTag =
+        strong(probe.etag) &&
+        strong(request.etag) &&
+        normalizeEtag(request.etag) === normalizeEtag(probe.etag)
+      if (expired || sameTag) return { id: state.id, fileName: state.fileName, expired }
     }
     return undefined
   }
@@ -1887,7 +2109,10 @@ export class DownloadManager {
     runtime.state.startAt = undefined
     runtime.state.error = undefined
     runtime.state.resumable = undefined
+    runtime.state.problem = undefined
     runtime.pausedForNoNetwork = undefined
+    // Something to do again: the queue hasn't finished after all.
+    this.cancelQueueEnd()
     // Paused by switching off every network: resuming switches back on the one switched off
     // last if it is still there, or else the first one present.
     if (!networks.some((network) => network.enabled)) {
@@ -1932,6 +2157,9 @@ export class DownloadManager {
     }
     runtime.transfer.reset()
     this.pushUpdate(runtime)
+    // Saved at once, not at the next checkpoint: a crash in the next 2 seconds should still find it
+    // running, and carry it on (ADR-0077), rather than paused by the save before the resume.
+    void this.persistNow(runtime)
 
     this.launch(runtime)
   }
@@ -1981,6 +2209,7 @@ export class DownloadManager {
    * that lost an address also drops its sockets, which may be bound to it. Chrome does the same
    * when its IP address changes (ERR_NETWORK_CHANGED). */
   networksChanged(): void {
+    this.usage.networksChanged(this.networks.current ?? [])
     const changed = new Set<string>()
     const moved = new Set<string>()
     const seen = new Map<string, string[]>()
@@ -2004,6 +2233,22 @@ export class DownloadManager {
         (id) => changed.has(id),
         (id) => moved.has(id)
       )
+      this.scheduleUpdate(runtime)
+    }
+  }
+
+  /** The system-merge helper's probes found these links down (ADR-0083, follow-up): each running
+   * download using one hands its work over to its other networks now, rather than waiting for its
+   * requests there to go quiet. */
+  helperLinksDown(networkIds: readonly string[]): void {
+    for (const runtime of this.runtimes.values()) {
+      const transfer = runtime.transfer
+      if (runtime.state.status !== 'downloading' || !('linkDown' in transfer) || !transfer.linkDown)
+        continue
+      let changed = false
+      for (const id of networkIds) changed = transfer.linkDown(id) || changed
+      if (!changed) continue
+      this.reconcile(runtime)
       this.scheduleUpdate(runtime)
     }
   }
@@ -2046,10 +2291,13 @@ export class DownloadManager {
     const running = [...this.runtimes.values()].some(
       (runtime) => runtime.state.status === 'downloading'
     )
+    // While something downloads, unless turned off (ADR-0079); and through the countdown at the
+    // queue's end, so the computer doesn't fall asleep on its own first.
+    const wanted = (running && this.keepAwakeOn) || this.queueEnd !== null
     try {
-      if (running && this.awakeBlocker === null) {
+      if (wanted && this.awakeBlocker === null) {
         this.awakeBlocker = powerSaveBlocker.start('prevent-app-suspension')
-      } else if (!running && this.awakeBlocker !== null) {
+      } else if (!wanted && this.awakeBlocker !== null) {
         powerSaveBlocker.stop(this.awakeBlocker)
         this.awakeBlocker = null
       }
@@ -2282,10 +2530,11 @@ export class DownloadManager {
       this.pausedInSession.delete(id)
       await this.removePersistedDownload(runtime)
       this.updateTaskbarProgress()
-      if (runtime.state.status === 'completed') {
-        await removeFromHistory([id])
-        this.historyChanged()
-      }
+      // Out of the list, never out of History (ADR-0080): a finished one stays as it is, an
+      // unfinished one as stopped, its partial file gone.
+      if (runtime.state.status === 'completed') await removeFromHistory([id])
+      else await recordRemoved(runtime.state).catch(() => {})
+      this.historyChanged()
       return
     }
     // A finished one, from history.
@@ -2328,6 +2577,56 @@ export class DownloadManager {
     return false
   }
 
+  /** After a crash: what the Downloads screen says about it (shared/recovery.ts). Null after a
+   * clean quit, or once dismissed. */
+  async getRecovery(): Promise<RecoveryNote | null> {
+    await this.initialization
+    return this.recovery
+  }
+
+  dismissRecovery(): void {
+    this.recovery = null
+  }
+
+  /** Marks this launch as having quit cleanly. Called only once suspendAll has paused and saved
+   * every download; a quit that never gets here reads as a crash at the next launch. */
+  async endSession(): Promise<void> {
+    await this.session?.end()
+    clearInterval(this.pruneTimer)
+    this.usage.stop()
+    closeDatabase()
+  }
+
+  private async pruneHistoryNow(): Promise<void> {
+    const forgotten = await pruneHistory(this.historyKeep).catch(() => 0)
+    if (forgotten > 0) this.historyChanged()
+  }
+
+  /** Ids of the downloads in the list unfinished: History leaves those to the window. */
+  liveIds(): Set<string> {
+    return new Set(
+      [...this.runtimes.values()]
+        .filter((runtime) => runtime.state.status !== 'completed')
+        .map((runtime) => runtime.state.id)
+    )
+  }
+
+  /** Lets the window refresh History after it changed it (Clear history). */
+  historyUpdated(): void {
+    this.historyChanged()
+  }
+
+  /** Each downloading download's bytes so far, by id: what the session's heartbeat notes. */
+  private runningBytes(): Record<string, number> {
+    const running: Record<string, number> = {}
+    for (const runtime of this.runtimes.values()) {
+      if (runtime.state.status === 'downloading') {
+        running[runtime.state.id] = runtime.state.bytesDownloaded
+      }
+    }
+    return running
+  }
+
   async suspendAll(): Promise<void> {
     await this.initialization
     this.suspending = true
@@ -2335,9 +2634,11 @@ export class DownloadManager {
     clearTimeout(this.startTimer)
     await Promise.all(
       [...this.runtimes.values()].map(async (runtime) => {
-        if (runtime.state.status === 'downloading')
+        if (runtime.state.status === 'downloading') {
+          // Paused by the quit, not by the user: the next launch carries it on (plan D6).
+          runtime.resumeAtLaunch = true
           await this.pause(runtime.state.id, runtime.state.scheduled === true)
-        else {
+        } else {
           if (runtime.scheduleStopping) await runtime.runPromise
           await this.persistNow(runtime)
         }
@@ -2468,6 +2769,7 @@ export class DownloadManager {
           runtime.state.id
         )
       }
+      this.runEnded()
     } catch (error) {
       runtime.state.status = 'error'
       runtime.state.error = error instanceof Error ? error.message : String(error)
@@ -2499,8 +2801,87 @@ export class DownloadManager {
     // Switched off by the user, who needs no telling; the download's error still says so.
     if (message !== USENET_OFF) {
       this.notify('Download failed', `${runtime.state.fileName}: ${describeError(message)}`)
+      this.runEnded()
     }
     this.stopRun(runtime)
+  }
+
+  /** A run ended by itself, finished or failed: if it was the last of the queue, and Settings ask
+   * for it, the countdown to sleep or shut down starts (shared/queueEnd.ts). A pause or a cancel is
+   * the user's, and starts none. */
+  private runEnded(): void {
+    if (this.suspending || this.queueEnd) return
+    const end = queueEndAfter(
+      this.afterQueue,
+      [...this.runtimes.values()].map((runtime) => runtime.state),
+      Date.now()
+    )
+    if (!end) return
+    // A test runs a shorter countdown.
+    if (testKnobs.queueEndMs) end.endsAt = Date.now() + testKnobs.queueEndMs
+    this.queueEnd = end
+    this.keepAwake()
+    this.queueEndChanged()
+    const device = process.platform === 'win32' ? 'PC' : 'Mac'
+    this.notify(
+      'The queue is done',
+      `Your ${device} will ${end.action === 'sleep' ? 'sleep' : 'shut down'} in 60 seconds. Open Mergelane to cancel.`
+    )
+    this.queueEndTimer = setTimeout(() => void this.endQueueNow(), end.endsAt - Date.now())
+  }
+
+  /** The countdown under way, if any: the window's notice. */
+  currentQueueEnd(): QueueEnd | null {
+    return this.queueEnd
+  }
+
+  /** Cancel in the notice, a download starting, or the setting turned to Do nothing. */
+  cancelQueueEnd(): void {
+    clearTimeout(this.queueEndTimer)
+    this.queueEndTimer = undefined
+    if (!this.queueEnd) return
+    this.queueEnd = null
+    this.keepAwake()
+    this.queueEndChanged()
+  }
+
+  /** The countdown ran out, or Sleep now / Shut down now: the computer is asked to. */
+  async endQueueNow(): Promise<void> {
+    const end = this.queueEnd
+    clearTimeout(this.queueEndTimer)
+    this.queueEndTimer = undefined
+    if (!end) return
+    this.queueEnd = null
+    this.keepAwake()
+    this.queueEndChanged()
+    try {
+      await powerDown(end.action)
+    } catch {
+      const device = process.platform === 'win32' ? 'PC' : 'Mac'
+      this.notify(
+        end.action === 'sleep'
+          ? `Your ${device} didn’t go to sleep`
+          : `Your ${device} didn’t shut down`,
+        end.action === 'sleep'
+          ? 'The system refused. Mergelane stays on; put it to sleep yourself.'
+          : 'The system refused, or an app stopped it. Allow Mergelane in System Settings › Privacy & Security › Automation, or shut down yourself.'
+      )
+    }
+  }
+
+  private queueEndChanged(): void {
+    const window = this.getWindow()
+    if (window && !window.isDestroyed()) {
+      window.webContents.send(IpcChannels.queueEndChanged, this.queueEnd)
+    }
+  }
+
+  /** Its link stopped working (shared/linkExpiry.ts): it stops where it is, its progress kept, and
+   * waits in Needs attention for a fresh link (ADR-0078). */
+  private expireLink(runtime: DownloadRuntime): void {
+    if (runtime.state.status !== 'downloading') return
+    runtime.state.problem = { kind: 'link-expired', at: Date.now() }
+    this.failDownload(runtime, LINK_EXPIRED_MESSAGE)
   }
 
   /** The server keeps refusing requests over this network: it stops being used until the user
@@ -2702,12 +3083,18 @@ export class DownloadManager {
     if (this.runtimes.get(runtime.state.id) !== runtime) return
     if (persist) this.schedulePersistence(runtime)
     const window = this.getWindow()
-    if (!window || window.isDestroyed()) return
+    const shown = window !== null && !window.isDestroyed()
+    // The menu bar's menu keeps its own list, while the window is closed too (otherPages.ts).
+    if (!shown && !otherPagesListening()) return
     if (runtime.state.status === 'paused' || runtime.state.status === 'cancelled') {
       clearSpeeds(runtime.state)
     }
-    this.updateTaskbarProgress()
-    window.webContents.send(IpcChannels.downloadUpdated, this.takeUpdate(runtime))
+    const update = this.takeUpdate(runtime)
+    if (shown) {
+      this.updateTaskbarProgress()
+      window.webContents.send(IpcChannels.downloadUpdated, update)
+    }
+    sendToOtherPages(IpcChannels.downloadUpdated, update)
   }
 
   /** What the window hasn't been sent yet: the download's state, and the work units that moved. */
@@ -2763,13 +3150,16 @@ export class DownloadManager {
   private schedulePersistence(runtime: DownloadRuntime): void {
     if (this.suspending || runtime.removed || runtime.persistenceTimer || runtime.checkpointQueued)
       return
-    runtime.persistenceTimer = setTimeout(() => {
-      runtime.persistenceTimer = undefined
-      // One running and one waiting at most, however slow the disk: the waiting one takes the
-      // state when its turn comes, so nothing scheduled meanwhile is lost.
-      runtime.checkpointQueued = true
-      void this.persistNow(runtime, false, true)
-    }, CHECKPOINT_INTERVAL_MS)
+    runtime.persistenceTimer = setTimeout(
+      () => {
+        runtime.persistenceTimer = undefined
+        // One running and one waiting at most, however slow the disk: the waiting one takes the
+        // state when its turn comes, so nothing scheduled meanwhile is lost.
+        runtime.checkpointQueued = true
+        void this.persistNow(runtime, false, true)
+      },
+      checkpointDelay(runtime.lastSaveMs ?? 0)
+    )
   }
 
   private persistNow(
@@ -2789,6 +3179,9 @@ export class DownloadManager {
         // An explicit save can run ahead of a queued routine checkpoint. Only that
         // checkpoint owns the flag; other saves must leave its place reserved.
         if (routineCheckpoint) runtime.checkpointQueued = false
+        if (runtime.removed) return
+        // Sealing waits on the keychain: done first, so the snapshot below is taken in one go.
+        const request = await savedRequest(runtime)
         if (runtime.removed) return
         const dir = this.downloadDir(runtime.state.id)
         const path = this.manifestPath(runtime.state.id)
@@ -2829,15 +3222,26 @@ export class DownloadManager {
           partialPath: runtime.file.path,
           publicationPath: runtime.publicationPath,
           publicationIdentity: runtime.publicationIdentity,
-          ...savedRequest(runtime),
-          customTrackers: runtime.kind === 'torrent' ? runtime.customTrackers : undefined
+          ...request,
+          customTrackers: runtime.kind === 'torrent' ? runtime.customTrackers : undefined,
+          ...(runtime.resumeAtLaunch && { resumeAtLaunch: true })
         }
-        if (['downloading', 'paused', 'queued'].includes(runtime.state.status)) {
-          await runtime.file.sync()
-        }
+        const started = Date.now()
         await ensureDirectory(dir)
-        await writeFile(temporaryPath, JSON.stringify(persisted), 'utf-8')
-        await rename(temporaryPath, path)
+        // Data first, then the map, each flushed, so the map never claims bytes a power cut could
+        // take (shared/journal.ts).
+        await saveCheckpoint(
+          {
+            flushData: () => runtime.file.sync(),
+            writeTemporary: (text) => writeFlushed(temporaryPath, text),
+            replace: () => rename(temporaryPath, path),
+            flushFolder: () => flushFolder(dir)
+          },
+          JSON.stringify(persisted),
+          ['downloading', 'paused', 'queued'].includes(runtime.state.status)
+        )
+        runtime.state.savedAt = persisted.savedAt
+        if (routineCheckpoint) runtime.lastSaveMs = Date.now() - started
       })
     runtime.persistenceChain = operation.catch(() => {
       // Routine progress checkpoints are best-effort. Publication intent is required.

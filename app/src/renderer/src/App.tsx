@@ -3,6 +3,7 @@ import { CopiedLinkOffer } from './components/CopiedLinkOffer'
 import { DownloadActionsProvider } from './components/DownloadActionsProvider'
 import { NetworkBindingDialog } from './components/NetworkBindingDialog'
 import { NewDownloadDialog } from './components/NewDownloadDialog'
+import { QueueDoneNotice } from './components/QueueEnd'
 import { CompactBar, Sidebar, SIDEBAR_FROM, WinTitleBar } from './components/WindowChrome'
 import { TooltipProvider } from './components/ui/tooltip'
 import { useDownloadEvents } from './hooks/useDownloadEvents'
@@ -16,6 +17,7 @@ import { useUpdates } from './hooks/useUpdates'
 import { useTrayStatus } from './hooks/useTrayStatus'
 import { DashboardScreen } from './screens/DashboardScreen'
 import { DownloadsPlace } from './screens/DownloadsPlace'
+import { HistoryScreen } from './screens/HistoryScreen'
 import { NetworksScreen } from './screens/NetworksScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 import { useAppStore } from './store/useAppStore'
@@ -30,6 +32,8 @@ function CurrentScreen(): React.JSX.Element {
     <DashboardScreen />
   ) : screen === 'networks' ? (
     <NetworksScreen />
+  ) : screen === 'history' ? (
+    <HistoryScreen />
   ) : screen === 'settings' ? (
     <SettingsScreen />
   ) : (
@@ -79,7 +83,10 @@ function App(): React.JSX.Element {
       <DownloadActionsProvider>
         <div
           ref={windowRef}
-          className={cn('ml-window flex h-full bg-window text-foreground', win && 'flex-col')}
+          className={cn(
+            'ml-window relative flex h-full bg-window text-foreground',
+            win && 'flex-col'
+          )}
         >
           {win ? (
             <>
@@ -97,6 +104,7 @@ function App(): React.JSX.Element {
           )}
           <NewDownloadDialog />
           <NetworkBindingDialog />
+          <QueueDoneNotice />
         </div>
       </DownloadActionsProvider>
     </TooltipProvider>

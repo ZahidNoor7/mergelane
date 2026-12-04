@@ -21,7 +21,18 @@ import {
 } from '../../shared/types'
 import { DownloadManager } from '../download/downloadManager'
 import { getDefaultDownloadsDir, getHomeDir } from '../download/paths'
-import { listHistory } from '../download/history'
+import { findDuplicate, isDuplicateCheck, worthAskingForDigest } from '../../shared/duplicates'
+import { HelperLinkWatch } from '../../shared/handover'
+import { plainLink } from '../../shared/history'
+import { siblingDigest } from '../download/siblingDigest'
+import {
+  duplicateCandidates,
+  forgetHistory,
+  historyEntries,
+  historyFile,
+  historyLink,
+  listHistory
+} from '../store/historyStore'
 import { probeUrl } from '../download/probe'
 import { testUsenetServer } from '../download/nzb/nntp'
 import {
@@ -37,11 +48,15 @@ import {
   setSystemMerge,
   setSystemMergeAutoResume,
   setSystemMergeStickySites,
+  systemMergeLinkStates,
   systemMergeSnapshot
 } from '../daemon/daemon'
 import { deviceBindingSupported } from '../network/deviceBinding'
 import { pendingLink, pendingLinks, releaseLink } from '../openLinks'
 import { testKnobs } from '../testKnobs'
+import { saveReportCsv } from '../reportExport'
+import { WeeklyReporter } from '../weeklyReport'
+import type { ShowPlace } from '../../shared/trayFlyout'
 import {
   closeTrayFlyout,
   openFromTray,
@@ -49,6 +64,14 @@ import {
   resizeTrayFlyout,
   trayStatus
 } from '../notificationArea'
+import {
+  chooseFromMenuBar,
+  closeMenuBarPanel,
+  menuBarPanelData,
+  resizeMenuBarPanel
+} from '../menuBarPanel'
+import { sendToOtherPages } from '../otherPages'
+import { NetworkTraffic } from '../network/trafficCounters'
 import { NetworkMonitor } from '../network/interfaces'
 import { loadSettings, saveSettings } from '../settings'
 import { DEFAULT_THEME_ID, isThemeId, validThemeSource } from '../../shared/themes'
@@ -134,10 +157,18 @@ async function freeSpace(dir: string): Promise<number | null> {
   }
 }
 
-export function registerIpcHandlers(getWindow: () => BrowserWindow | null): DownloadManager {
+export function registerIpcHandlers(
+  getWindow: () => BrowserWindow | null,
+  showPlace: (place: ShowPlace) => void = () => {}
+): DownloadManager {
   const send = (channel: string, value: unknown): void => {
     const window = getWindow()
     if (window && !window.isDestroyed()) window.webContents.send(channel, value)
+  }
+  /** To the window and to the menu bar's menu, which keeps its own network list (otherPages.ts). */
+  const sendEverywhere = (channel: string, value: unknown): void => {
+    send(channel, value)
+    sendToOtherPages(channel, value)
   }
   // Networks that dropped or came back, and the day's fastest merged speed, kept across restarts.
   const activity = new NetworkActivityLog(networkActivityPath(), (value) =>
@@ -147,10 +178,22 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
   const networks = new NetworkMonitor((list) => {
     manager.networksChanged()
     activity.networksChanged(list)
-    send(IpcChannels.networksChanged, list)
+    sendEverywhere(IpcChannels.networksChanged, list)
   })
   const manager = new DownloadManager(getWindow, networks)
-  setInterval(() => activity.sample(manager.totalSpeed()), 1000).unref()
+  manager.onHandover = (handover) => activity.handedOver(handover)
+  // A link the system-merge helper finds down is a drop for the downloads on it (ADR-0083).
+  const helperLinks = new HelperLinkWatch(
+    () => systemMergeLinkStates(),
+    () => manager.activeDownloadCount() > 0,
+    (names) => manager.helperLinksDown(names)
+  )
+  setInterval(() => {
+    const speed = manager.totalSpeed()
+    activity.sample(speed)
+    manager.usage.sample(speed)
+    void helperLinks.tick()
+  }, 1000).unref()
   registerDiagnostics({
     downloads: () => manager.listDownloads(),
     activity: () => activity.snapshot()
@@ -186,12 +229,14 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
     if (isThemeId(patch?.appearanceTheme) || (patch && 'solidGlass' in patch)) {
       applyWindowMaterial(getWindow())
     }
+    const before = await loadSettings()
     await saveSettings(patch)
     // Read back rather than taken from the patch: what was saved is what passed the checks.
     const saved = await loadSettings()
     applyMenuBarSettings(saved)
     applyClipboardSettings(saved)
     await manager.applySettings(saved)
+    await weekly.settingsChanged(before, saved)
   })
 
   // Answered via sendSync from the preload, which blocks the page until returnValue is set — so a
@@ -228,8 +273,15 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
         glassLook: settings.glassLook ?? 'clear',
         solidGlass: settings.solidGlass ?? false,
         menuBarSpeed: settings.menuBarSpeed !== false,
+        menuBarSpeedText: settings.menuBarSpeedText ?? 'auto',
         notifyWhenDone: settings.notifyWhenDone !== false,
         offerCopiedLinks: settings.offerCopiedLinks === true,
+        catchFreshLinks: settings.catchFreshLinks !== false,
+        keepAwake: settings.keepAwake !== false,
+        weeklyReport: settings.weeklyReport === true,
+        afterQueue: settings.afterQueue ?? 'nothing',
+        historyKeep: settings.historyKeep ?? 'forever',
+        duplicateCheck: settings.duplicateCheck ?? 'both',
         captureRules: sanitizeCaptureRules(settings.captureRules),
         routing: settings.routing ?? DEFAULT_ROUTING,
         destinationDir: destinationExists ? destinationDir : undefined,
@@ -251,8 +303,15 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
         glassLook: 'clear',
         solidGlass: false,
         menuBarSpeed: true,
+        menuBarSpeedText: 'auto',
         notifyWhenDone: true,
         offerCopiedLinks: false,
+        catchFreshLinks: true,
+        keepAwake: true,
+        weeklyReport: false,
+        afterQueue: 'nothing',
+        historyKeep: 'forever',
+        duplicateCheck: 'both',
         captureRules: DEFAULT_CAPTURE_RULES,
         routing: DEFAULT_ROUTING
       } satisfies InitialState
@@ -329,6 +388,46 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
   handle('listDownloads', async () => manager.listDownloads())
 
   handle('listHistory', async () => listHistory())
+  // Daily usage for Reports (ADR-0082): every day from `from`, as written and as counted since.
+  handle('usageReport', async (_event, from) => manager.usage.report(from))
+  handle('saveReportCsv', async (_event, csv) => saveReportCsv(getWindow(), csv))
+  // Reports' Monday summary (ADR-0084), from launch on.
+  const weekly = new WeeklyReporter({
+    report: (from) => manager.usage.report(from),
+    showDashboard: () => showPlace('dashboard')
+  })
+  weekly.start()
+  // Before a download starts (ADR-0081): one already had, by its link, or the same file elsewhere.
+  handle('findDuplicate', async (_event, query) => {
+    const settings = await loadSettings()
+    const mode = isDuplicateCheck(settings.duplicateCheck) ? settings.duplicateCheck : 'both'
+    if (mode === 'off') return null
+    const finished = await duplicateCandidates({
+      link: plainLink(query.url),
+      name: query.name,
+      infoHash: query.infoHash
+    }).catch(() => [])
+    const candidates = [...manager.liveCandidates(), ...finished]
+    const published =
+      query.publishedSha256 ??
+      (worthAskingForDigest(candidates, query, mode)
+        ? await siblingDigest(query.url, query.name)
+        : undefined)
+    return findDuplicate(candidates, { ...query, publishedSha256: published }, mode)
+  })
+  // History (ADR-0080): the window lists the unfinished ones in the list itself, live.
+  handle('historyEntries', async () => historyEntries(manager.liveIds()))
+  handle('historyLink', async (_event, id) => (await historyLink(id)) ?? null)
+  handle('revealHistoryEntry', async (_event, id) => {
+    const path = await historyFile(id)
+    if (path) shell.showItemInFolder(path)
+    return path !== undefined
+  })
+  handle('forgetHistory', async () => {
+    const forgotten = await forgetHistory()
+    manager.historyUpdated()
+    return forgotten
+  })
 
   handle('clearHistory', async () => manager.clearHistory())
 
@@ -371,11 +470,26 @@ export function registerIpcHandlers(getWindow: () => BrowserWindow | null): Down
   handle('resizeTrayFlyout', (_event, height) => resizeTrayFlyout(height))
   handle('closeTrayFlyout', () => closeTrayFlyout())
 
+  // Each network's speed from every app, for the Dashboard's total (network/trafficCounters.ts, ADR-0070).
+  const traffic = new NetworkTraffic()
+  handle('networkTraffic', () => traffic.sample((networks.current ?? []).map((each) => each.id)))
+
+  // The menu under the macOS menu bar icon (menuBarPanel.ts, ADR-0067).
+  handle('menuBarPanel', () => menuBarPanelData())
+  handle('menuBarChoose', (_event, command) => chooseFromMenuBar(command))
+  handle('resizeMenuBarPanel', (_event, height) => resizeMenuBarPanel(height))
+  handle('closeMenuBarPanel', () => closeMenuBarPanel())
+
   handle('resumeDownload', async (_event, id) => {
     manager.resume(id)
   })
 
   handle('relinkDownload', async (_event, id, url) => manager.relink(id, url))
+  handle('recovery', () => manager.getRecovery())
+  handle('dismissRecovery', async () => manager.dismissRecovery())
+  handle('queueEnd', async () => manager.currentQueueEnd())
+  handle('cancelQueueEnd', async () => manager.cancelQueueEnd())
+  handle('endQueueNow', () => manager.endQueueNow())
 
   handle('setDownloadNetwork', async (_event, id, networkId, enabled) => {
     await manager.setNetworkEnabled(id, networkId, enabled)

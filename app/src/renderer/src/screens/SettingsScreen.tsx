@@ -30,6 +30,8 @@ import { DiagnosticsSettings } from '../components/DiagnosticsSettings'
 import { onWindows, words } from '../platformWords'
 import { ExtensionSettings } from '../components/ExtensionSettings'
 import { OnThisMacSettings } from '../components/OnThisMacSettings'
+import { HistorySettings } from '../components/HistorySettings'
+import { SafetySettings } from '../components/SafetySettings'
 import { SettingRow, SettingsGroup } from '../components/settingsParts'
 import { UpdateSettings } from '../components/UpdateSettings'
 import { UsenetServerDialog } from '../components/UsenetServerDialog'
@@ -165,10 +167,10 @@ function GeneralSettings(): React.JSX.Element {
           label="Show speeds in"
           hint={
             speedUnit === 'bits'
-              ? 'Megabits per second, the way internet providers quote speeds. 8 Mbps is 1 MB/s.'
-              : onWindows()
-                ? 'Megabytes per second, dropping to KB/s below 1 MB/s.'
-                : 'Megabytes per second, dropping to KB/s below 1 MB/s. Matches the sizes Finder shows.'
+              ? 'Megabits per second, always, the way internet providers quote speeds. 8 Mbps is 1 MB/s.'
+              : speedUnit === 'kb'
+                ? 'Kilobytes per second, always. 1,000 KB/s is 1 MB/s.'
+                : 'Megabytes per second, always. 1 MB/s is 1,000 KB/s, or 8 Mbps.'
           }
         >
           <SpeedUnitToggle />
@@ -648,6 +650,9 @@ function DownloadSettings(): React.JSX.Element {
           </Button>
         </SettingRow>
       </SettingsGroup>
+
+      <SafetySettings />
+      <HistorySettings />
 
       <SettingsGroup title="Usenet">
         <SettingRow

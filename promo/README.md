@@ -3,7 +3,7 @@
 The source of Mergelane's promotional video, made with [Remotion](https://www.remotion.dev).
 
 - The analysis, storyboard and narration are in `docs/PLAN.md`.
-- The decision record is ADR-0065 in `../docs/DECISIONS.md`.
+- The decision record is ADR-0085 in `../docs/DECISIONS.md`.
 
 ## What it makes
 

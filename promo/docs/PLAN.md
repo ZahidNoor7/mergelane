@@ -1,6 +1,6 @@
 # Mergelane promotional video: analysis, strategy and storyboard
 
-Approved by the owner on 2026-11-14. The decision record is ADR-0065 in `docs/DECISIONS.md`.
+Approved by the owner on 2026-11-14. The decision record is ADR-0085 in `docs/DECISIONS.md`.
 
 ## 1. What the video may show
 

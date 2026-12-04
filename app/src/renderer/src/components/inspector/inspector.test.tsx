@@ -24,6 +24,8 @@ vi.mock('../UsenetServerDialog', () => ({
 vi.mock('../LimitsDialog', () => ({ LimitsDialog: () => null }))
 
 const MB = 1024 * 1024
+/** A megabyte a second, as speeds count it (1,000s; ADR-0071). Sizes keep MB. */
+const MBPS = 1_000_000
 const NOW = new Date(2026, 10, 11, 15).getTime()
 
 const network = (id: string, fields: Record<string, unknown> = {}): unknown => ({
@@ -76,13 +78,13 @@ function download(fields: Record<string, unknown>): DownloadState {
 const running = download({
   id: 'run',
   fileName: 'Holiday film.mkv',
-  speedBytesPerSec: 3 * MB,
+  speedBytesPerSec: 3 * MBPS,
   timeLeftSeconds: 5,
-  peakSpeedBytesPerSec: 4 * MB,
+  peakSpeedBytesPerSec: 4 * MBPS,
   diskLimited: true,
   networks: [
-    network('en0', { speedBytesPerSec: 2 * MB, bytesDownloaded: 3 * MB, retries: 1 }),
-    network('en5', { kind: 'ethernet', speedBytesPerSec: 1 * MB, bytesDownloaded: 1 * MB }),
+    network('en0', { speedBytesPerSec: 2 * MBPS, bytesDownloaded: 3 * MB, retries: 1 }),
+    network('en5', { kind: 'ethernet', speedBytesPerSec: 1 * MBPS, bytesDownloaded: 1 * MB }),
     network('en7', {
       enabled: false,
       status: 'failed',
@@ -95,7 +97,7 @@ const running = download({
       id: 1,
       interfaceId: 'en0',
       status: 'downloading',
-      speedBytesPerSec: 2 * MB,
+      speedBytesPerSec: 2 * MBPS,
       bytesDownloaded: 3 * MB,
       currentBlockIndex: 0,
       split: true,
@@ -130,14 +132,14 @@ const torrent = download({
   kind: 'torrent',
   fileName: 'Trio',
   folder: true,
-  speedBytesPerSec: 1 * MB,
-  uploadSpeedBytesPerSec: 0.5 * MB,
+  speedBytesPerSec: 1 * MBPS,
+  uploadSpeedBytesPerSec: 0.5 * MBPS,
   networks: [
     network('en0', {
       transfer: 'torrent',
-      speedBytesPerSec: 1 * MB,
+      speedBytesPerSec: 1 * MBPS,
       bytesUploaded: 1 * MB,
-      uploadSpeedBytesPerSec: 0.5 * MB
+      uploadSpeedBytesPerSec: 0.5 * MBPS
     })
   ],
   peers: [
@@ -147,9 +149,9 @@ const torrent = download({
       status: 'receiving',
       client: 'WebTorrent',
       bytesDownloaded: 2 * MB,
-      speedBytesPerSec: 1 * MB,
+      speedBytesPerSec: 1 * MBPS,
       bytesUploaded: MB,
-      uploadSpeedBytesPerSec: 0.5 * MB
+      uploadSpeedBytesPerSec: 0.5 * MBPS
     },
     {
       id: 1,
@@ -216,7 +218,9 @@ beforeEach(() => {
   window.mergelane = {
     ...window.mergelane,
     updateSettings: vi.fn(() => Promise.resolve()),
-    setDownloadNetwork: vi.fn(() => Promise.resolve())
+    setDownloadNetwork: vi.fn(() => Promise.resolve()),
+    // The list's recovery note: no crash here (RecoveredBanner.test.tsx has its own).
+    recovery: vi.fn(() => Promise.resolve(null))
   } as unknown as typeof window.mergelane
   useAppStore.setState({ interfaces: [iface('en0', 'Wi-Fi')], homeDir: '/Users/test' })
 })
@@ -231,6 +235,55 @@ afterEach(() => {
 })
 
 describe('Inspector, running', () => {
+  it('says how long ago its progress was saved, ticking each second, only while downloading', async () => {
+    vi.useFakeTimers({ now: NOW })
+    const saved = download({ id: 'saved', savedAt: NOW - 1_400 })
+    const { unmount } = show(<Inspector download={saved} />)
+    const fragment = screen.getByText('· progress saved 1 s ago')
+    expect(fragment.getAttribute('title')).toBe(
+      'Progress is saved every 2 seconds, so a crash, a force quit or a power cut loses at most a few seconds.'
+    )
+    // Quiet: it ticks, but isn't announced every second.
+    expect(fragment.closest('[aria-live], [role="status"]')).toBeNull()
+    await act(async () => {
+      vi.advanceTimersByTime(3_000)
+    })
+    expect(screen.getByText('· progress saved 4 s ago')).toBeTruthy()
+    unmount()
+    const paused = show(<Inspector download={{ ...saved, status: 'paused' } as DownloadState} />)
+    expect(screen.queryByText(/progress saved/)).toBeNull()
+    paused.unmount()
+    show(<Inspector download={download({ id: 'fresh' })} />)
+    expect(screen.queryByText(/progress saved/)).toBeNull()
+  })
+
+  // Hot-swap handover (ADR-0083).
+  it('when a network dropped and the others took its blocks: the note over the speed, and its row says so', () => {
+    vi.useFakeTimers({ now: NOW })
+    const handedOver = download({
+      id: 'handed',
+      speedBytesPerSec: 2 * MBPS,
+      networks: [
+        network('en0', { speedBytesPerSec: 2 * MBPS }),
+        network('en5', { kind: 'ethernet', status: 'offline', bytesDownloaded: 1 * MB }),
+        network('en7', { kind: 'usb', status: 'unreachable', bytesDownloaded: 1 * MB })
+      ],
+      handover: { from: 'en5', to: ['en0'], chunks: 2, ms: 300, at: NOW - 1000 }
+    })
+    show(<Inspector download={handedOver} />)
+    expect(screen.getByRole('status').textContent).toBe(
+      'en5 label dropped: 2 chunks handed over in 0.3 s, no pause.'
+    )
+    const rows = within(screen.getByRole('list', { name: 'Networks' })).getAllByRole('listitem')
+    expect(rows[1].textContent).toContain('Dropped, its streams moved to the others')
+    expect(
+      within(rows[1]).getByText('Dropped, its streams moved to the others').className
+    ).toContain('text-destructive')
+    // Another network that stopped getting through, but wasn't the one handed over, says so as before.
+    expect(rows[2].textContent).not.toContain('moved to the others')
+    expect(rows[2].textContent).toContain('Can’t reach server')
+  })
+
   it('heads with the file, where it comes from and goes, and what can be done', async () => {
     show(<Inspector download={running} />)
     expect(screen.getByRole('heading', { level: 2, name: 'Holiday film.mkv' })).toBeTruthy()
@@ -345,7 +398,7 @@ describe('Inspector, running', () => {
           id: 1,
           interfaceId: 'en0',
           status: 'downloading',
-          speedBytesPerSec: MB,
+          speedBytesPerSec: MBPS,
           bytesDownloaded: MB,
           hedge: true,
           currentBlockIndex: 0,
@@ -367,11 +420,11 @@ describe('Inspector, running', () => {
 
   it('shows a torrent’s peers, upload, files and trackers', async () => {
     show(<Inspector download={torrent} />)
-    expect(screen.getByText('Uploading').nextElementSibling!.textContent).toBe('512.0 KB/s')
+    expect(screen.getByText('Uploading').nextElementSibling!.textContent).toBe('0.50 MB/s')
     expect(screen.getByText('Peers').nextElementSibling!.textContent).toBe('2')
     const networks = screen.getByRole('list', { name: 'Networks' })
     expect(networks.textContent).toContain('2.0 MB received, 1.0 MB sent')
-    expect(networks.textContent).toContain('Uploading at 512.0 KB/s')
+    expect(networks.textContent).toContain('Uploading at 0.50 MB/s')
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: '2 peers' }))
     const peers = within(screen.getByRole('list', { name: 'en0 label peers' })).getAllByRole(
@@ -488,7 +541,7 @@ describe('Inspector, finished and failed', () => {
     bytesDownloaded: 10 * MB,
     bytesUploaded: 2 * MB,
     completedAt: NOW - 10_000 + 5000,
-    peakSpeedBytesPerSec: 3 * MB,
+    peakSpeedBytesPerSec: 3 * MBPS,
     peakPeers: 4,
     files: { chosen: 2, total: 3, selected: [0, 2] },
     networks: [
@@ -504,7 +557,8 @@ describe('Inspector, finished and failed', () => {
     expect(screen.getByRole('status').textContent).toBe('Download complete: Trio')
     expect(screen.getByText('Saved to ~/Downloads')).toBeTruthy()
     expect(screen.getByText('Time').nextElementSibling!.textContent).toBe('0:05')
-    expect(screen.getByText('Average').nextElementSibling!.textContent).toBe('2.0 MB/s')
+    // 10 MiB in 5 s, counted as speeds are (1,000s): 2.1 MB/s.
+    expect(screen.getByText('Average').nextElementSibling!.textContent).toBe('2.1 MB/s')
     expect(screen.getByText('Networks').nextElementSibling!.textContent).toBe('2')
     expect(screen.getByText('Peers').nextElementSibling!.textContent).toBe('4')
     const networks = screen.getByRole('list', { name: 'Networks' })
@@ -516,6 +570,22 @@ describe('Inspector, finished and failed', () => {
     ).toBeTruthy()
     const actions = screen.getByRole('group', { name: 'Actions' })
     expect(within(actions).getByRole('button', { name: /Show in/ })).toBeTruthy()
+  })
+
+  it('says the time merging saved, in place of the network count, once it is over 30 s', () => {
+    // 60 s active, 6 of 10 on the busiest network: alone it would have taken 100 s.
+    const long = { ...finished, completedAt: finished.startedAt + 60_000 } as FinishedDownload
+    show(<Inspector download={long} />)
+    expect(screen.getByText('Saved by merging').nextElementSibling!.textContent).toBe('40 s')
+    expect(screen.queryByText('Networks', { selector: 'dt' })).toBeNull()
+    cleanup()
+    // 30 s exactly is not over it.
+    const short = { ...finished, completedAt: finished.startedAt + 45_000 } as FinishedDownload
+    show(<Inspector download={short} />)
+    expect(screen.queryByText('Saved by merging')).toBeNull()
+    expect(screen.getByText('Networks', { selector: 'dt' }).nextElementSibling!.textContent).toBe(
+      '2'
+    )
   })
 
   it('says where an NZB’s files stand, and when a file was moved', () => {
@@ -576,6 +646,24 @@ describe('Inspector, finished and failed', () => {
         bytesUploaded: undefined
       })
     ).toMatch(/1 pieces, uploaded 0 B/)
+  })
+
+  it('one whose link stopped working asks for a fresh link instead of saying it failed', () => {
+    show(
+      <Inspector
+        download={download({
+          status: 'error',
+          error: 'The link stopped working. Paste a fresh one to carry on.',
+          problem: { kind: 'link-expired', at: NOW }
+        })}
+      />
+    )
+    expect(screen.getByRole('form', { name: 'The link expired at 40%' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'Fresh link' })).toBeTruthy()
+    expect(screen.queryByText('Download failed')).toBeNull()
+    // How far it got and its old link stay below.
+    expect(screen.getByText('4.0 MB of 10.0 MB (40%)')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy link' })).toBeTruthy()
   })
 
   it('a failed download says why, how far it got, and copies its link', async () => {

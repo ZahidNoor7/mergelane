@@ -1,8 +1,10 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { HANDOVER_SHOWN_MS, type Handover } from '@shared/handover'
 import { Confluence, PLACEHOLDER_LANES, type ConfluenceLane } from './Confluence'
 
-const MB = 1024 * 1024
+/** A megabyte a second, as speeds count it (1,000s; ADR-0071). */
+const MB = 1_000_000
 
 // jsdom measures nothing and has no media queries: the test sets the width and Reduce Motion, and
 // runs animation frames by hand.
@@ -87,8 +89,9 @@ describe('Confluence', () => {
     const list = screen.getByRole('list', { name: 'Networks in this merge' })
     const rows = within(list).getAllByRole('listitem')
     expect(rows.map((row) => row.textContent)).toEqual([
-      'Wi-Fi4.0 MB/sen0',
-      'iPhone USB2.0 MB/sen7',
+      // Each carrying lane's share of the merged speed.
+      'Wi-Fi4.0 MB/s67%en0',
+      'iPhone USB2.0 MB/s33%en7',
       'EthernetDroppeden5',
       'OfficeNot useden9'
     ])
@@ -185,6 +188,164 @@ describe('Confluence', () => {
   it('an idle lane that is on, while the diagram is idle, says Idle; a lone dash when nothing is drawn', () => {
     render(<Confluence lanes={[{ id: 'x', name: 'X', color: 'red', speed: 0 }]} />)
     measure(600)
-    expect(screen.getByText('0 B/s')).toBeTruthy()
+    expect(screen.getByText('0 MB/s')).toBeTruthy()
+  })
+
+  it('floats the speed on the glass lens over the road, with what merging buys over the fastest network', () => {
+    const { container } = render(<Confluence lanes={lanes} label="Total speed, all apps" />)
+    measure(600)
+    const lens = container.querySelector('.mergelane-lens') as HTMLElement
+    expect(lens).toBeTruthy()
+    // Over the drawing, at its right.
+    expect(lens.parentElement!.className).toContain('relative')
+    expect(lens.className).toContain('absolute')
+    expect(lens.style.width).toBe('220px')
+    expect(lens.textContent).toContain('Total speed, all apps')
+    // 6 MB/s merged against Wi-Fi's 4 MB/s.
+    expect(lens.textContent).toContain('1.5× your fastest network')
+    // The moving markings stop where the card begins (600 wide: 600 - 20 - 220), so nothing moves behind it.
+    const marking = container.querySelector('[data-lane="en0"] .mergelane-lane-flow')!
+    expect(marking.getAttribute('d')).toMatch(/ L360,[\d.]+$/)
+  })
+
+  it('says nothing of a gain with one network carrying, or while idle', () => {
+    render(<Confluence lanes={[lanes[0], lanes[2]]} />)
+    measure(600)
+    expect(screen.queryByText(/your fastest network/)).toBeNull()
+    render(<Confluence lanes={lanes} idle />)
+    expect(screen.queryByText(/your fastest network/)).toBeNull()
+  })
+
+  it('a compact lens is narrower; a narrow layout has no lens', () => {
+    const { container, unmount } = render(<Confluence lanes={lanes} compact />)
+    measure(600)
+    expect((container.querySelector('.mergelane-lens') as HTMLElement).style.width).toBe('188px')
+    unmount()
+    const narrow = render(<Confluence lanes={lanes} />)
+    measure(400)
+    expect(narrow.container.querySelector('.mergelane-lens')).toBeNull()
+  })
+
+  it('pointing at a network, or focusing it, picks its lane out', () => {
+    const { container } = render(<Confluence lanes={lanes} />)
+    measure(600)
+    const rows = within(screen.getByRole('list', { name: 'Networks in this merge' })).getAllByRole(
+      'listitem'
+    )
+    expect(rows[0].getAttribute('aria-label')).toBe('Wi-Fi: 4.0 MB/s, 67% of the total')
+    expect(rows[2].getAttribute('aria-label')).toBe('Ethernet: dropped')
+    expect(rows[3].getAttribute('aria-label')).toBe('Office: not used')
+    const opacity = (id: string): string =>
+      (container.querySelector(`[data-lane="${id}"]`) as SVGGElement).style.opacity
+    fireEvent.mouseEnter(rows[0])
+    expect(rows[1].style.opacity).toBe('0.45')
+    expect(opacity('en0')).toBe('1')
+    expect(opacity('en7')).toBe('0.25')
+    expect(opacity('en5')).toBe('0.3')
+    fireEvent.mouseLeave(rows[0])
+    expect(rows[1].style.opacity).toBe('1')
+    // The lane itself, too.
+    fireEvent.mouseEnter(container.querySelector('[data-lane="en7"]')!)
+    expect(opacity('en0')).toBe('0.25')
+    fireEvent.mouseLeave(container.querySelector('[data-lane="en7"]')!)
+    expect(opacity('en0')).toBe('1')
+    fireEvent.focus(rows[1])
+    expect(rows[0].style.opacity).toBe('0.45')
+    fireEvent.blur(rows[1])
+    expect(rows[0].style.opacity).toBe('1')
+  })
+
+  it('an idle diagram’s lanes say idle to assistive tech', () => {
+    render(<Confluence lanes={PLACEHOLDER_LANES} idle />)
+    measure(600)
+    const rows = within(screen.getByRole('list', { name: 'Networks in this merge' })).getAllByRole(
+      'listitem'
+    )
+    expect(rows[0].getAttribute('aria-label')).toBe('Wi-Fi: idle')
+  })
+
+  // Hot-swap handover (ADR-0083).
+  describe('a network that dropped mid-download', () => {
+    const dropped: ConfluenceLane[] = [
+      { id: 'en0', name: 'Wi-Fi', color: 'var(--color-wifi)', speed: 0, down: true },
+      { id: 'en7', name: 'iPhone USB', color: 'var(--color-usb)', speed: 3 * MB },
+      { id: 'en5', name: 'Ethernet', color: 'var(--color-ethernet)', speed: 3 * MB }
+    ]
+    const handover = (fields: Partial<Handover> = {}): Handover => ({
+      from: 'en0',
+      to: ['en5', 'en7'],
+      chunks: 3,
+      ms: 420,
+      at: Date.now(),
+      ...fields
+    })
+
+    it('says how many chunks moved and how fast, in place of the gain, as one status message', () => {
+      render(<Confluence lanes={dropped} handover={handover()} />)
+      measure(600)
+      const note = screen.getByRole('status')
+      expect(note.getAttribute('aria-atomic')).toBe('true')
+      expect(note.textContent).toBe('Wi-Fi dropped: 3 chunks handed over in 0.4 s, no pause.')
+      expect(screen.queryByText(/your fastest network/)).toBeNull()
+    })
+
+    it('draws a path from the dropped lane to each lane that took chunks, with capsules moving along it', () => {
+      const { container } = render(<Confluence lanes={dropped} handover={handover()} />)
+      measure(600)
+      const paths = container.querySelectorAll('[data-handover-path]')
+      expect(paths).toHaveLength(2)
+      expect(paths[0].querySelector('path')!.getAttribute('stroke')).toBe('var(--color-ethernet)')
+      expect(paths[0].querySelectorAll('rect')).toHaveLength(3)
+      expect(paths[0].querySelector('animateMotion')).toBeTruthy()
+    })
+
+    it('under Reduce Motion, a still dot where the chunks land instead of moving capsules', () => {
+      reduceMotion = true
+      const { container } = render(<Confluence lanes={dropped} handover={handover()} />)
+      measure(600)
+      const path = container.querySelector('[data-handover-path]')!
+      expect(path.querySelector('rect')).toBeNull()
+      expect(path.querySelector('circle')).toBeTruthy()
+    })
+
+    it('says it in a sentence when narrow, naming the lanes that took the chunks', () => {
+      render(<Confluence lanes={dropped} handover={handover({ chunks: 1, ms: 1250 })} />)
+      measure(400)
+      expect(screen.getByRole('status').textContent).toBe(
+        'Wi-Fi dropped. 1 chunk moved to Ethernet and iPhone USB in 1.3 s, no pause.'
+      )
+    })
+
+    it('names a network with no lane by its id, and draws no path without both ends', () => {
+      const { container } = render(
+        <Confluence lanes={dropped.slice(1)} handover={handover({ to: ['en5', 'en9'] })} />
+      )
+      measure(400)
+      expect(screen.getByRole('status').textContent).toBe(
+        'en0 dropped. 3 chunks moved to Ethernet and en9 in 0.4 s, no pause.'
+      )
+      expect(container.querySelector('[data-handover-path]')).toBeNull()
+    })
+
+    it('goes once HANDOVER_SHOWN_MS have passed, and an old one never shows', () => {
+      vi.useFakeTimers()
+      try {
+        const { rerender } = render(<Confluence lanes={dropped} handover={handover()} />)
+        measure(600)
+        expect(screen.getByRole('status')).toBeTruthy()
+        act(() => vi.advanceTimersByTime(HANDOVER_SHOWN_MS))
+        expect(screen.queryByRole('status')).toBeNull()
+        expect(screen.getByText(/your fastest network/)).toBeTruthy()
+        rerender(
+          <Confluence
+            lanes={dropped}
+            handover={handover({ at: Date.now() - HANDOVER_SHOWN_MS - 1 })}
+          />
+        )
+        expect(screen.queryByRole('status')).toBeNull()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
   })
 })

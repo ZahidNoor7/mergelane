@@ -29,6 +29,8 @@ import {
   type HttpTransferTarget
 } from './transfer'
 import { ConnectionError, NoCompatibleRouteError, StreamConnection } from '../network/routes'
+import { isRefusal, linkStopped, signedLink } from '../../shared/linkExpiry'
+import { HandoverTracker } from '../../shared/handover'
 
 /** Why an attempt was called off by the manager rather than by a pause or a failure. */
 type AbortReason = 'refresh' | 'lost'
@@ -58,6 +60,8 @@ interface Attempt {
   /** Bytes the network has delivered, independently of disk backpressure. */
   networkReceived: number
   lastNetworkAt: number
+  /** Until when a speed limit holds its reads back (see Limits.take): quiet by design, not lost. */
+  heldUntil: number
   writeWaiting: boolean
   /** When the request was sent. */
   startedAt: number
@@ -153,6 +157,10 @@ const SLOW_FOR_MS = testKnobs.slowForMs
 // dead rather than slow (a network that isn't answering, a stuck handshake). A whole network
 // that has received nothing this long, while its connections fail, can't reach the server.
 const SILENT_AFTER_MS = testKnobs.silentAfterMs
+// A network that was delivering and whose every connection has gone quiet this long, while
+// another network still delivers, has dropped: its blocks go to the others at once rather than
+// after SILENT_AFTER_MS or a stall timeout (hot-swap handover, ADR-0083).
+const HANDOVER_SILENCE_MS = testKnobs.handoverSilenceMs
 // Bounds every case where refreshing can't help (the whole network got slower, a stale
 // reference): at worst a block pays for a couple of cheap reconnects, then is left alone.
 const MAX_REFRESHES_PER_BLOCK = 2
@@ -314,12 +322,21 @@ export class HttpTransfer implements Transfer {
    * once the frontier reaches them (see join), so never saved as progress: after a pause or a
    * crash they are simply fetched again. Forgotten on reset. */
   private aheadByBlock = new Map<number, AheadSegment[]>()
+  /** By block index: when a network that dropped let go of it (ADR-0083). The scheduler hands
+   * these out first; forgotten once a primary takes one up. */
+  private released = new Map<number, number>()
+  /** What the dropped networks' handovers are taking, until each is done (shared/handover.ts). */
+  private handovers: HandoverTracker[] = []
   /** By network id: everything its streams have received, and when it last showed it was alive —
    * received something, or came into use. */
   private traffic = new Map<string, { received: number; aliveAt: number }>()
   /** By network id: until when the server asked (Retry-After) not to be sent new requests over
    * it. */
   private holdUntil = new Map<string, number>()
+  /** Refusals (401, 403, 410) in a row, on any network, since bytes last arrived; and the networks
+   * that had them. What tells a link that stopped working (shared/linkExpiry.ts). */
+  private refusals = 0
+  private refusedNetworks = new Set<string>()
   /** Decides how many streams each network runs; kept for the whole download, so a pause and
    * resume doesn't forget what it has found out. */
   private concurrency: ConcurrencyController | null
@@ -365,6 +382,17 @@ export class HttpTransfer implements Transfer {
       : 1
 
     const now = Date.now()
+    // Networks in use until now that have just gone (offline) or stopped getting through
+    // (unreachable): the others take their blocks over before their streams retire. One the
+    // user switched off, or that reached its data limit, isn't a drop.
+    this.handOver(
+      state.networks.filter(
+        (network) =>
+          this.reconciled.get(network.id) === 'on' &&
+          (network.status === 'offline' || network.status === 'unreachable')
+      ),
+      now
+    )
     const toStart: HttpStreamState[] = []
     for (const network of state.networks) {
       const live = this.liveStreams(network.id)
@@ -394,7 +422,84 @@ export class HttpTransfer implements Transfer {
     this.startStreams(interleave(toStart, (chunk) => chunk.interfaceId))
   }
 
+  /**
+   * Hot-swap handover (ADR-0083): the blocks `dropped` networks were fetching go first to the
+   * networks still up, whose idle streams are woken for them as each comes free, and on Auto
+   * those networks take the lost streams over now (see ConcurrencyController.absorb). What it
+   * takes is measured from here (see HandoverTracker).
+   */
+  private handOver(dropped: DownloadNetwork[], now: number): void {
+    if (dropped.length === 0) return
+    const { networks } = this.runtime.state
+    const survivors = networks.filter((network) => network.status === 'on')
+    if (survivors.length === 0) return
+    let lost = 0
+    let releasing = 0
+    for (const network of dropped) {
+      const blocks = new Set<number>()
+      for (const [index, inFlight] of this.attempts) {
+        // A hedge was only ever racing a block someone else holds.
+        if (inFlight.some((a) => a.networkId === network.id && a.kind !== 'hedge')) {
+          blocks.add(index)
+        }
+      }
+      lost += this.liveStreams(network.id).length
+      if (blocks.size === 0) continue
+      for (const index of blocks) {
+        this.released.set(index, now)
+        // Not back to the network that dropped, while another can take it (see scheduler.ts).
+        this.avoidNetworkByBlock.set(index, network.id)
+      }
+      releasing += blocks.size
+      this.handovers.push(new HandoverTracker(network.id, blocks, now))
+    }
+    if (releasing === 0) return
+    const pending = this.runtime.blocks.filter((block) => block.status === 'pending').length
+    this.adjustStreams(
+      this.concurrency?.absorb(
+        lost,
+        survivors.map(({ id }) => ({
+          id,
+          streams: this.liveStreams(id).length,
+          answered: 0,
+          refused: 0,
+          served: 0
+        })),
+        pending + releasing
+      )
+    )
+  }
+
+  /** Bytes of `block` came in on `networkId`: a dropped network's block, it may be, arriving
+   * elsewhere. A handover that has all its blocks is told at once; one still waiting, at a tick. */
+  private noteHandover(block: number, networkId: string, now: number): void {
+    for (const tracker of this.handovers) tracker.received(block, networkId, now)
+    this.closeHandovers(now)
+  }
+
+  private closeHandovers(now: number): void {
+    if (!this.handovers.some((tracker) => tracker.done(now))) return
+    this.handovers = this.handovers.filter((tracker) => {
+      if (!tracker.done(now)) return true
+      const handover = tracker.result()
+      if (handover) this.host.handedOver?.(handover)
+      return false
+    })
+  }
+
+  /** A block a dropped network let go of is waiting: streams on the other networks with nothing
+   * to do look now rather than at their next poll. */
+  private wakeFor(block: HttpBlockState, from: string): void {
+    if (block.status !== 'pending' || !this.released.has(block.index)) return
+    for (const chunk of this.runtime.state.streams) {
+      if (chunk.interfaceId === from) continue
+      const self = this.chunkRuntimes.get(chunk.id)
+      if (self && !self.attempt && !self.retiring) self.nudge.abort()
+    }
+  }
+
   tick(now: number): void {
+    this.closeHandovers(now)
     this.refreshStuckConnections(now)
     this.host.reconcile()
     // Taken with or without Auto: it also judges the disk, which the user is told about either way.
@@ -434,8 +539,18 @@ export class HttpTransfer implements Transfer {
   reset(): void {
     this.avoidNetworkByBlock.clear()
     this.aheadByBlock.clear()
+    this.released.clear()
+    this.handovers = []
     this.reconciled.clear()
     this.disk.reset()
+    this.refusals = 0
+    this.refusedNetworks.clear()
+  }
+
+  acceptVersion(version: FileVersion): void {
+    if (compareVersion(this.acceptedVersions, version).kind !== 'same') {
+      this.acceptedVersions.push(version)
+    }
   }
 
   systemResumed(now: number): void {
@@ -455,6 +570,18 @@ export class HttpTransfer implements Transfer {
    * has changed. The ones `reconnect` picks also drop their sockets, and what they were fetching
    * is taken up again on a new one: a refresh, so nothing is lost and no retry is counted.
    */
+  /** The system-merge helper's probes found this network down while it is in use (ADR-0083,
+   * follow-up): it has dropped without its interface going, so it is marked unreachable and its
+   * requests called off at once, and the next reconcile hands its blocks to the networks left.
+   * Whether it was in use and is now marked. */
+  linkDown(networkId: string): boolean {
+    const network = this.runtime.state.networks.find((entry) => entry.id === networkId)
+    if (!network || network.status !== 'on' || this.reconciled.get(networkId) !== 'on') return false
+    network.status = 'unreachable'
+    for (const attempt of this.attemptsOn(networkId)) this.abortAttempt(attempt, 'refresh')
+    return true
+  }
+
   wake(pick: (networkId: string) => boolean, reconnect: (networkId: string) => boolean): void {
     for (const chunk of this.runtime.state.streams) {
       const self = this.chunkRuntimes.get(chunk.id)
@@ -536,7 +663,7 @@ export class HttpTransfer implements Transfer {
     // Without ranges a reconnect restarts the whole file from byte 0.
     if (!this.runtime.requestPayload.supportsRanges) return
 
-    let unreachable = false
+    let unreachable = this.handOverSilent(now)
     for (const chunk of this.runtime.state.streams) {
       const self = this.chunkRuntimes.get(chunk.id)
       const attempt = self?.attempt
@@ -571,6 +698,59 @@ export class HttpTransfer implements Transfer {
       }
     }
     if (unreachable) this.host.reconcile()
+  }
+
+  /**
+   * A network that was delivering and has gone quiet for HANDOVER_SILENCE_MS, with a request
+   * waiting on it all that time, is handed over (see markQuiet). Quiet doesn't count when
+   * something else explains it: a full disk writer, or a speed limit holding reads back. Whether
+   * any network was marked.
+   */
+  private handOverSilent(now: number): boolean {
+    let marked = false
+    for (const network of this.runtime.state.networks) {
+      const own = this.attemptsOn(network.id)
+      if (own.some((a) => a.writeWaiting || now - a.heldUntil < HANDOVER_SILENCE_MS)) continue
+      const waiting = own.some(
+        (attempt) => now - Math.max(attempt.startedAt, attempt.lastNetworkAt) >= HANDOVER_SILENCE_MS
+      )
+      if (waiting && this.markQuiet(network, now)) marked = true
+    }
+    return marked
+  }
+
+  /**
+   * A network in use that was delivering and has received nothing for HANDOVER_SILENCE_MS, while
+   * another network is delivering, has dropped without going away: it is marked unreachable and
+   * its requests (bar `except`, being dealt with already) are called off, so its blocks go to the
+   * others at once (ADR-0083). Whether it was.
+   */
+  private markQuiet(network: DownloadNetwork, now: number, except?: Attempt): boolean {
+    if (network.status !== 'on') return false
+    const quiet = (id: string): boolean => {
+      const traffic = this.trafficOf(id)
+      return traffic.received > 0 && now - traffic.aliveAt >= HANDOVER_SILENCE_MS
+    }
+    if (!quiet(network.id)) return false
+    const others = this.runtime.state.networks.filter(
+      (other) => other !== network && other.status === 'on' && this.trafficOf(other.id).received > 0
+    )
+    if (!others.some((other) => !quiet(other.id))) return false
+    network.status = 'unreachable'
+    for (const attempt of this.attemptsOn(network.id)) {
+      if (attempt !== except) this.abortAttempt(attempt, 'refresh')
+    }
+    return true
+  }
+
+  /** The requests in flight on a network's streams, bar any already called off. */
+  private attemptsOn(networkId: string): Attempt[] {
+    const own: Attempt[] = []
+    for (const chunk of this.liveStreams(networkId)) {
+      const attempt = this.chunkRuntimes.get(chunk.id)?.attempt
+      if (attempt && !attempt.abortReason) own.push(attempt)
+    }
+    return own
   }
 
   /** Marks a network in use that has received nothing for SILENT_AFTER_MS as unable to reach the
@@ -671,6 +851,7 @@ export class HttpTransfer implements Transfer {
       received: 0,
       networkReceived: 0,
       lastNetworkAt: 0,
+      heldUntil: 0,
       writeWaiting: false,
       startedAt: Date.now(),
       // Whoever held this block before now is the one whose tail bytes a truncation would
@@ -685,6 +866,7 @@ export class HttpTransfer implements Transfer {
       block.status = 'downloading'
       block.interfaceId = chunk.interfaceId
       this.avoidNetworkByBlock.delete(block.index)
+      this.released.delete(block.index)
     } else if (work.kind === 'hedge') {
       this.hedgesByBlock.set(block.index, (this.hedgesByBlock.get(block.index) ?? 0) + 1)
     } else {
@@ -759,7 +941,11 @@ export class HttpTransfer implements Transfer {
         signal: AbortSignal.any([self.controller.signal, attempt.abort.signal]),
         acceptedVersions: this.acceptedVersions,
         onResponse: (info) => (attempt.response = info),
-        throttle: (bytes) => this.host.limits.take(attempt.networkId, bytes),
+        throttle: (bytes) => {
+          const wait = this.host.limits.take(attempt.networkId, bytes)
+          if (wait > 0) attempt.heldUntil = Date.now() + wait
+          return wait
+        },
         onWriteWait: (waiting) => (attempt.writeWaiting = waiting),
         onNetworkProgress: (bytesThisRun) => {
           const delta = bytesThisRun - attempt.networkReceived
@@ -767,6 +953,9 @@ export class HttpTransfer implements Transfer {
             attempt.networkReceived = bytesThisRun
             attempt.lastNetworkAt = Date.now()
             this.onNetworkProgress(chunk, self, delta)
+            if (this.handovers.length > 0) {
+              this.noteHandover(block.index, attempt.networkId, attempt.lastNetworkAt)
+            }
           }
         },
         onProgress: (bytesThisRun) => {
@@ -837,6 +1026,9 @@ export class HttpTransfer implements Transfer {
     // re-fetches bytes the other already has.
     const gained = advanceBlock(block, networkId, position)
     if (gained === 0) return 0
+    // Bytes came in: whatever was refused, the link still works.
+    this.refusals = 0
+    this.refusedNetworks.clear()
     if (stream) stream.bytesDownloaded += gained
     this.network(networkId).bytesDownloaded += gained
     // This runs on every completed writer callback, so it folds the delta in rather than re-summing
@@ -1088,10 +1280,37 @@ export class HttpTransfer implements Transfer {
       return 'stop'
     }
 
+    // A link that stopped working (expired, signed out) is refused on every request, by every
+    // network: once that is plain, the download stops at its progress and waits for a fresh link
+    // (ADR-0078), rather than spend every stream's retries first.
+    if (error instanceof HttpStatusError && isRefusal(error.status)) {
+      this.refusals += 1
+      this.refusedNetworks.add(network.id)
+      const stopped = linkStopped({
+        status: error.status,
+        signed: signedLink(this.runtime.requestPayload.url),
+        count: this.refusals,
+        networks: this.refusedNetworks.size,
+        usable: this.runtime.state.networks.filter(
+          (candidate) =>
+            candidate.enabled && (candidate.status === 'on' || candidate.status === 'unreachable')
+        ).length
+      })
+      if (stopped) {
+        if (this.host.expireLink) this.host.expireLink(message)
+        else this.host.failDownload(message)
+        return this.finishStopped(chunk, self, attempt)
+      }
+    }
+
     // What the server's answer says about the network: a connection failing while the whole
     // network has gone quiet means the network can't reach the server — dropped, or connected
     // with no way through. It stops being used, bar one stream that keeps trying (see reconcile).
-    if (error instanceof ConnectionError && this.markUnreachable(network, Date.now())) {
+    // As soon as HANDOVER_SILENCE_MS while another network is delivering (ADR-0083).
+    if (
+      error instanceof ConnectionError &&
+      (this.markUnreachable(network, Date.now()) || this.markQuiet(network, Date.now(), attempt))
+    ) {
       this.host.reconcile()
     }
 
@@ -1183,6 +1402,7 @@ export class HttpTransfer implements Transfer {
     }
     if (deliveredNothing) this.avoidNetworkByBlock.set(block.index, attempt.networkId)
     this.goIdle(chunk)
+    this.wakeFor(block, attempt.networkId)
   }
 
   /** One look at the download's streams: what concurrency.ts sizes them by, and what the disk is
@@ -1309,6 +1529,7 @@ export class HttpTransfer implements Transfer {
             streams: this.runtime.state.streams,
             attempts: this.attempts,
             avoid: this.avoidNetworkByBlock,
+            released: this.released,
             hedgesUsed: this.hedgesByBlock,
             diskBehind: this.disk.reading === 'behind',
             segments: this.aheadByBlock
@@ -1329,7 +1550,8 @@ export class HttpTransfer implements Transfer {
             this.runtime.blocks.some((b) => b.status === 'pending' || b.status === 'downloading')
           ) {
             this.host.scheduleUpdate()
-            await delay(IDLE_POLL_MS, self.wait)
+            // Woken early for a block a dropped network let go of (see wakeFor).
+            await this.backOff(self, IDLE_POLL_MS)
             continue
           }
           chunk.status = 'completed'

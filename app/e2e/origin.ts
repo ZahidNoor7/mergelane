@@ -50,6 +50,8 @@ export interface OriginRequest {
   /** Which TCP connection it arrived on, numbered in the order they opened. */
   connection: number
   range: { start: number; end: number | null } | null
+  /** The Cookie header it carried, if any. */
+  cookie: string | null
 }
 
 export interface LoggedRequest extends OriginRequest {
@@ -76,6 +78,10 @@ export interface OriginOptions {
   bytesPerSecond?: number
   /** A speed limit every response shares, as on a full link: another connection gets nothing. */
   sharedBytesPerSecond?: number
+  /** More headers on every answer: a published digest (Repr-Digest), say. */
+  headers?: Record<string, string>
+  /** Text answers by path, instead of the file: a `.sha256` file beside it, say. */
+  texts?: Record<string, string>
 }
 
 /** Deterministic bytes, so a failing seed reproduces the exact same file. */
@@ -114,6 +120,7 @@ export class Origin {
     request: OriginRequest
   ) => { content: Buffer; etag: string | null } | undefined = () => undefined
   private holdAt: number | null = null
+  private muted: ((request: OriginRequest) => boolean) | null = null
   private holdReached: (() => void) | null = null
   private holdRelease: (() => void) | null = null
   private releasePromise: Promise<void> = Promise.resolve()
@@ -191,6 +198,16 @@ export class Origin {
     return this.reachedPromise
   }
 
+  /** Goes quiet, mid-body or before any body, on the requests `which` picks, until unmute(): a
+   * network that stops getting through without going away. */
+  mute(which: (request: OriginRequest) => boolean): void {
+    this.muted = which
+  }
+
+  unmute(): void {
+    this.muted = null
+  }
+
   release(): void {
     this.holdAt = null
     this.holdRelease?.()
@@ -208,7 +225,8 @@ export class Origin {
       path: req.url ?? '/',
       from: (req.socket.remoteAddress ?? '').replace(/^::ffff:/, ''),
       connection: this.connectionIds.get(req.socket) ?? 0,
-      range: parseRange(req.headers.range)
+      range: parseRange(req.headers.range),
+      cookie: req.headers.cookie ?? null
     }
     const fault = this.rule(request) ?? 'ok'
     const entry: LoggedRequest = { ...request, at: Date.now(), fault, status: 0, bytesSent: 0 }
@@ -225,6 +243,14 @@ export class Origin {
       res.writeHead(302, { Location: fault.redirect }).end()
       return
     }
+    const text = this.options.texts?.[new URL(request.path, 'http://origin').pathname]
+    if (text !== undefined) {
+      entry.status = 200
+      entry.bytesSent = Buffer.byteLength(text)
+      res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': entry.bytesSent })
+      res.end(text)
+      return
+    }
 
     // The app's probes are never held — only real transfers are.
     const holdable = !isProbe(request.range)
@@ -239,6 +265,7 @@ export class Origin {
     const total = content.length
     const headers: Record<string, string | number> = {}
     if (etag) headers['ETag'] = etag
+    Object.assign(headers, this.options.headers)
     if (this.lastModified) headers['Last-Modified'] = this.lastModified
     if (this.options.contentDisposition) {
       headers['Content-Disposition'] = this.options.contentDisposition
@@ -293,6 +320,10 @@ export class Origin {
     let position = start
     while (position < bodyEnd) {
       if (res.destroyed) return
+      if (this.muted?.(request)) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        continue
+      }
       if (cutAfter !== null && position - start >= cutAfter) {
         if (cutDelayMs) await new Promise((resolve) => setTimeout(resolve, cutDelayMs))
         req.socket.destroy()

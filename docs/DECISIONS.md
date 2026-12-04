@@ -35,7 +35,8 @@ until the owner overrides it.
 - Context: There is no Apple Developer account. electron-builder's `MacConfiguration` documents
   `identity: "-"` as ad-hoc signing, and `notarize` defaults on when credentials exist.
 - Decision:
-  - `mac.identity: "-"`, `mac.notarize: false`, `minimumSystemVersion: "27.0"`, arm64 only.
+  - `mac.identity: "-"`, `mac.notarize: false`, `minimumSystemVersion: "27.0"`, arm64 only. (The minimum is
+    `"13.0"` since ADR-0065.)
   - Developer ID signing will later be switched on by setting `CSC_*` / `APPLE_*` secrets and flipping those
     two fields.
 - Consequences: Gatekeeper asks users to confirm once ("Open Anyway"). Auto-update is affected, see ADR-0010.
@@ -1322,7 +1323,7 @@ until the owner overrides it.
     have their own licence inside the ZIP.
 - Decision:
   - **Platforms:** Windows 10 and 11, x64 and arm64, plus macOS 27 on Apple silicon as before. Windows 10 22H2 is
-    the oldest version tested, because it is the last Windows 10 release.
+    the oldest version tested, because it is the last Windows 10 release. (The macOS minimum is 13 since ADR-0065.)
   - **Branch:** all Windows work is on the long-lived `windows` branch, made from `main` at 0.3.5 + #73. Work there
     in milestone branches made from `windows`, with pull requests into `windows`. `main` keeps receiving Mac fixes,
     and `windows` merges `main` in regularly. Merging `windows` into `main` is the owner's decision.
@@ -1916,7 +1917,1098 @@ network by default (ADR-0048).
   `e2e/daemonApi.spec.ts` (3 more for the helper reads), and the view's Vitest specs. Nothing in the suite contacts
   Cloudflare.
 
-## ADR-0065: The promotional video is made with Remotion, in its own folder
+## ADR-0065: The Mac app runs on macOS 13 Ventura and later (amends ADR-0003 and ADR-0053)
+
+**Status:** Owner, 2026-11-17. The owner asked for macOS 11 Big Sur as the minimum. Shown the audit below, they chose
+macOS 13 Ventura ("go with macOS 13").
+
+### Context
+
+- The app required macOS 27 (`minimumSystemVersion: '27.0'`). Every Apple-silicon Mac, the first M1s included, can
+  run macOS 27 (Apple Support, "macOS 27 Golden Gate is compatible with these computers"). A lower minimum therefore
+  adds no Macs, only Macs that have not been updated.
+- What the programs in the app actually need (`vtool -show-build`, the 0.5.0 build):
+  - Electron 44.4.4 and its helpers: macOS 13.0.
+  - `mergelane-daemon` and `mergelane-nmhost`, built by Go 1.27: macOS 13.0.
+  - Native modules: koffi 11.0; utp-native, bufferutil, utf-8-validate and fs-native-extensions 13.0. All of these
+    except koffi are optional and fall back when they can't load.
+  - yt-dlp 11.0, Deno 2.9.8 12.0.
+  - Our FFmpeg 27.0, only because `build-ffmpeg.sh` set `MACOSX_DEPLOYMENT_TARGET=27.0`.
+- What Electron and Go support, from their own documentation:
+  - Electron 38 dropped macOS 11 and Electron 44 dropped macOS 12 (electronjs.org, Breaking Changes). Electron 37, the
+    last for macOS 11, reached end of life on 2026-01-15 (releases.electronjs.org/schedule).
+  - Go 1.24 was the last for macOS 11, Go 1.26 the last for macOS 12, and Go 1.27 requires macOS 13 (go.dev release
+    notes). Go 1.24 has had no fixes since 2026-02-10 (go.dev/doc/devel/release).
+  - So macOS 11 would mean an Electron and a Go that no longer get security fixes. That includes the root helper
+    that carries the Mac's traffic, and the same Go code is the Windows helper. macOS 12 would need Electron 43 and
+    Go 1.26, whose support ends in early 2027.
+- Apple's last security update for macOS 11 was 11.7.10, in September 2023 (Apple security releases).
+- The daemon's system calls, route messages, `IP_BOUND_IF`, `LOCAL_PEERCRED` and `scutil --nc list` format are all
+  present in macOS 11.0.1's open-source XNU, network_cmds and configd, so nothing in the helper's own code needs a newer
+  macOS. Open at login uses `SMAppService` (macOS 13), and the app's wording ("System Settings › Privacy & Security")
+  is macOS 13's, so neither needs a fallback.
+
+### Decision
+
+- `minimumSystemVersion: '13.0'` (`app/electron-builder.yml`), arm64 only as before.
+- FFmpeg is built with `MACOSX_DEPLOYMENT_TARGET=13.0`.
+- No program in the app may need a newer macOS than the minimum:
+  - `scripts/media-tools/fetch.mjs` (`MACOS_MINIMUM`) refuses a fetched or built program whose arm64 code needs a
+    newer macOS (`vtool -show-build`).
+  - `scripts/ci/package-test.sh` (`MACOS_MINIMUM`) checks the same for every Mach-O file in the packaged app, and that
+    `LSMinimumSystemVersion` is the minimum. Files with no macOS arm64 code (Intel-only and iOS prebuilds that npm
+    packages ship) are counted and passed, because an Apple-silicon Mac never loads them.
+  - A test (`fetch.test.mjs`) keeps those two, `electron-builder.yml` and `build-ffmpeg.sh` at the same version.
+- `scripts/ci/local-root.sh` runs on macOS 13 or later.
+- Builds are still made and tested on macOS 27 (the owner's Mac, ADR-0032). The README's requirements, the release
+  notes and the READMEs say macOS 13 Ventura or later.
+
+### Consequences
+
+- The minimum follows Electron and Go. When a future Electron or Go drops macOS 13, updating it raises the minimum
+  again. The checks above fail at fetch or packaging time instead of shipping an app that won't start.
+- Not yet run on macOS 13 itself. GitHub has no hosted runner older than macOS 15 any more, and CI is paused
+  (ADR-0020). Apple doesn't say whether a Mac VM can run older macOS versions. Behaviour first seen on macOS 27 needs
+  checking on macOS 13 by hand:
+  - `launchctl print` parsing;
+  - `networksetup -listallhardwareports` output;
+  - how macOS keeps default routes for secondary links (`tun_darwin.go`);
+  - the quarantined helper being killed before approval (ADR-0019);
+  - Open Anyway's place in System Settings;
+  - the clipboard reading (ADR-0043);
+  - the Liquid Glass theme, whose under-window material looks different before macOS 26.
+
+## ADR-0066: While System merge is on, the menu bar shows the whole Mac's download speed (amends ADR-0037)
+
+**Status:** Owner, 2026-11-17. The owner asked why the menu bar showed no speed. The speed only appeared while
+Mergelane's own downloads ran, so on a Mac using System merge for everything else it stayed empty. Offered the
+change, the owner said "yes, show system-wide speed when merge is on".
+
+### Context
+
+- ADR-0037: while bytes move, the menu bar item's title is the merged speed, which was
+  `DownloadManager.totalSpeed()`: Mergelane's own downloads only.
+- The helper's `stats` already reports, for each network it knows, two receive rates (`shared/daemon-api.ts`
+  `LinkStats`):
+  - `rxBps`: what system merge carried on that network;
+  - `linkRxBps`: everything on the network adapter, from the OS's own counters (`daemon/internal/nics`, on macOS and
+    on Windows).
+- Mergelane's own downloads pin their sockets to a network (`IP_BOUND_IF`, CLAUDE.md), so they don't pass through
+  system merge and are not in `rxBps`. Adding `rxBps` to the downloads' speed would still count twice anything of
+  Mergelane's that does go through system merge, such as yt-dlp or a torrent that isn't pinned.
+
+### Decision
+
+- While System merge is **on** (status `on`, not `starting`), the macOS menu bar shows the sum of `linkRxBps` over
+  the helper's networks. Each byte is counted once, on the network adapter it came in on, whichever app asked for it.
+  That includes Mergelane's own downloads, and also traffic inside the home network on those adapters, such as
+  copying files from another computer over Wi-Fi.
+- Otherwise it shows Mergelane's own downloads, as before. That covers: merging off or starting, no helper installed,
+  and a helper that refuses, gives an answer the app can't read, or doesn't answer within 0.9 s.
+- It shows receive (download) speed only, like before. Upload speed is not shown. (Amended by ADR-0067: the title
+  now shows download and upload, and a click opens a menu.)
+- Read once a second, the same rate as before: `status`, then `stats` only while merging is on. Without a helper
+  nothing is asked. A tick still waiting for the helper makes the next one skip rather than queue
+  (`main/menuBar.ts`). Code: `readSystemSpeed` in `main/daemon/snapshot.ts`, `systemMergeSpeed` in
+  `main/daemon/daemon.ts`.
+- A test run asks only a fake helper (`MERGELANE_E2E_DAEMON_SOCKET`), never the Mac's real one, so a developer's own
+  System merge can't change a test's result.
+- Settings › General › "Show the merged speed in the menu bar" gets a hint: "Mergelane’s download and upload speed.
+  While System merge is on, this Mac’s, in every app." (as amended by ADR-0067)
+- **Windows is unchanged.** Its notification-area tooltip and its flyout both show the window's merged speed
+  (Mergelane's downloads). Changing only the tooltip would make the two disagree. Doing it on Windows too is a later
+  choice, once the Windows helper has been tested on the laptop.
+
+### Consequences
+
+- With System merge on, the menu bar now nearly always shows a number, because a Mac rarely receives nothing at all.
+  It goes blank only when nothing is received in a whole second.
+- The menu bar's number and the window's "Merged" can differ while System merge is on: the window still shows
+  Mergelane's downloads only.
+- While the menu bar item is shown and a helper is installed, the helper gets one small request a second over its
+  local socket, or two while merging is on. They are the same requests the Networks screen already makes.
+- Tests: `e2e/daemonApi.spec.ts` ("what the menu bar reads from the helper": on, off, refusals, an unreadable or silent
+  helper, no helper) and `e2e/onThisMac.spec.ts` (the app's menu bar title against the fake helper, switching on and
+  off, in bytes and bits, and the fall-back to Mergelane's downloads). The real menu bar with a real helper on real
+  networks is a check by hand.
+
+## ADR-0067: The menu bar shows download and upload, and a click opens Mergelane's menu (amends ADR-0037 and ADR-0066)
+
+**Status:** Owner, 2026-11-17. The owner asked to match the design's "In the menu bar" and "The menu bar menu" (the
+redesign prototype, published as a claude.ai artifact, `MenuBarMock` and `MenuBarMenu`).
+
+### Context
+
+- ADR-0037 gave the menu bar item a title (the merged download speed) and a two-item context menu: Open Mergelane,
+  Quit Mergelane. ADR-0066 made the title the whole Mac's download speed while System merge is on.
+- The design shows "↓27.9 ↑2.8 MB/s": download and upload in one unit. A click opens a 360px menu:
+  - "Merged across 3 of 3 networks", the merged download and upload, and a bar of each network's share;
+  - every network with its download and upload speed, its share, and what it brought in today, or "Out" with
+    "Not connected", or "Off";
+  - "28 GB downloaded today";
+  - the commands: Open Mergelane ⌘O, Pause all downloads, New download… ⌘N, then Settings… ⌘, and Quit
+    Mergelane ⌘Q. The design says it is a real menu that works with the arrow keys and Return.
+- On the Mac the main window can be closed while Mergelane runs in the menu bar, and closing it ends its page. So
+  the menu can't take its numbers from the window, as Windows' flyout does (ADR-0061).
+- Electron 44.4.4 (its `electron.d.ts`): the Tray's `click` event gives the icon's bounds; `setTitle` takes
+  `fontType: 'monospacedDigit'`; frameless windows have rounded corners by default (`roundedCorners`).
+  `setVisibleOnAllWorkspaces` briefly hides the window and the Dock on every call for an app with a Dock icon, so
+  it is not used.
+
+### Decision
+
+- **Title:** `formatSpeedPair` (`shared/speedText.ts`): "↓27.9 ↑2.8 MB/s", both in the unit the faster one needs,
+  in the window's units (bytes or bits). It is empty when nothing moves either way. The source follows ADR-0066:
+  - System merge on: the sum of each network's `linkRxBps` and `linkTxBps`;
+  - otherwise: Mergelane's downloads (`DownloadManager.totalSpeed`) and its torrents' uploads
+    (`totalUploadSpeed`).
+- **The menu** is a frameless, always-on-top window without a taskbar or Mission Control entry
+  (`main/menuBarPanel.ts`). It draws the app's page at `#menubar` (`renderer/components/MenuBarPanel.tsx`).
+  - It opens on a click or right-click on the icon, just under the menu bar, with its right edge at the icon's,
+    and stays on screen (`menuBarPanelBounds`). There is no context menu any more: the menu has the commands.
+  - Another click on the icon, a click anywhere else, Esc or a command closes it. It is kept hidden between uses,
+    so it opens at once. It is made on the first click.
+  - It keeps its own list of downloads and networks. The main process now sends download, history and network
+    updates to it as well as to the window (`main/otherPages.ts`), including while the window is closed. While it
+    is open it asks the main process once a second for the helper's traffic and for the saved units, theme and
+    network names (`menuBarPanel` IPC), so it matches the window.
+  - Each network's speeds follow the same rule as the title. "Today" is what Mergelane's downloads brought in
+    today, the Dashboard's Today (`todayTotals`): the helper keeps no daily totals.
+  - The share is each network's part of the merged download. "Merged across X of Y": X is the networks receiving
+    now, and not off or out; Y is all the networks listed.
+  - "Off" is a network set to Don't use (ADR-0045). "Out" is a network a download still lists but the Mac no
+    longer has.
+  - The commands are buttons with `role="menuitem"`. The pointer or the arrow keys move one highlight, and the
+    arrow keys skip a disabled command. Return or Space chooses. ⌘O, ⌘N, ⌘, and ⌘Q work while the menu is open
+    (`aria-keyshortcuts`). Pause all downloads is greyed out while nothing is downloading or waiting, as macOS
+    greys out menu items that don't apply. The menu reopens with nothing highlighted.
+  - New download… and Settings… open the window there (the existing `showPlace`, now with `newDownload`, heard on
+    the Mac too).
+- Speeds use the app's own formatting, the same as in the window, rather than the prototype's approximations. The
+  highlighted command uses the theme's accent and its text colour.
+- **Windows is unchanged:** the notification-area icon, tooltip and flyout stay as ADR-0061 has them.
+
+### Consequences
+
+- The menu bar's numbers and the window's "Merged" agree while System merge is off. While it is on, the menu bar and
+  its menu show the whole Mac, and the window shows Mergelane's downloads.
+- A network the helper counts but the window doesn't list adds to the title but has no row in the menu.
+- The hidden menu window costs a page in memory, and its list follows every download update.
+- Tests:
+  - unit: `menuBarPanel.test.ts` (13), `speedText.test.ts` (`formatSpeedPair`), `MenuBarPanel.test.tsx` (11),
+    `useTrayStatus.test.tsx` (New download on the Mac);
+  - end to end, against the real window and page: `e2e/onThisMac.spec.ts` (the title, the menu's numbers with the
+    fake helper on, Pause all, ⌘N, the arrow keys and Return, opening and closing) and `e2e/daemonApi.spec.ts`
+    (`readSystemTraffic`).
+- To check by hand: the menu's place under a real icon, its corners and shadow, opening over a full-screen app or
+  another Space, and the icon's highlight while the menu is open.
+
+## ADR-0068: The menu bar's menu opens over full-screen apps
+
+**Status:** Owner, 2026-11-17. The owner reported that a click on Mergelane's menu bar icon showed no menu while
+another app (VS Code, Chrome) was in full screen, and that it worked otherwise.
+
+### Context
+
+- The owner was running 0.5.1, whose icon has Electron's native context menu (ADR-0037), not the menu of
+  ADR-0067. Why that native menu doesn't show over a full-screen app was not confirmed from Electron's tray source
+  (`tray_icon_cocoa.mm`): fetching it was blocked while the Mac was busy. It is replaced by ADR-0067's menu.
+- ADR-0067's menu, as first written, would fail there too. Electron 44.4.4, from its docs and from
+  `shell/browser/native_window_mac.mm` at tag v44.4.4:
+  - A full-screen app has its own Space. An ordinary window belongs to one Space, so it can't appear there. Electron
+    itself notes that Apple changed this in macOS 10.14 "to disallow NSWindows from floating on top of fullscreen
+    apps".
+  - `show()` and `focus()` call `[NSApplication activateIgnoringOtherApps:]` unless the window is a panel. Activating
+    Mergelane lets macOS switch to the Space with Mergelane's window, out of the full-screen app.
+  - BaseWindowOptions `type: 'panel'` "enables the window to float on top of full-screened apps by adding the
+    `NSWindowStyleMaskNonactivatingPanel` style mask … Also, the window will appear on all spaces (desktops)."
+  - `setVisibleOnAllWorkspaces(visible, { visibleOnFullScreen, skipTransformProcessType })` sets
+    `NSWindowCollectionBehaviorCanJoinAllSpaces` and `NSWindowCollectionBehaviorFullScreenAuxiliary`. Without
+    `skipTransformProcessType` it hides the Dock icon (`DockHide`) on every call.
+  - `setAlwaysOnTop(true, 'pop-up-menu')` sets `NSPopUpMenuWindowLevel`; the docs say that level and higher are
+    "shown above the Dock on macOS".
+- Over a full-screen app the menu bar slides in over the app, and the display's work area starts at the top of the
+  screen. The menu was placed a fixed 4 px under the work area's top, so there it would have covered the menu bar
+  and the icon.
+- A first reproduction here (two Electron stand-ins: one full screen, one showing the menu window) showed an
+  ordinary, activating window leaving the full-screen app's Space. The runs were stopped, unfinished, while the
+  owner was working in full screen; the fixed window was not measured that way.
+
+### Decision
+
+- The menu's window (`main/menuBarPanel.ts`) is `type: 'panel'`, with `setAlwaysOnTop(true, 'pop-up-menu')` and
+  `setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })`, so the Dock icon
+  stays.
+- It is shown with `show()` alone. For a panel, Electron makes it the key window without activating Mergelane, so
+  the arrow keys and Esc work and the Mac stays in the full-screen app's Space.
+- It is placed under the icon (`menuBarPanelBounds`: the larger of the work area's top and the icon's bottom, plus
+  the gap), on the display that has the icon.
+
+### Consequences
+
+- Tests: `menuBarPanel.test.ts` (full screen, and a display above another); `e2e/onThisMac.spec.ts` checks that the
+  real menu window is on every Space and on top.
+- To check by hand, on the owner's Mac: the menu over VS Code and Chrome in full screen, in windowed mode, on the
+  second display, and that a click elsewhere or Esc closes it.
+
+## ADR-0069: The speed beside the menu bar icon is automatic, and Networks' options say plainly what they do
+
+**Status:** Owner, 2026-11-17. The owner asked for a way to turn the speed beside the icon on and off, so it takes
+less room in the menu bar: off by default, turning on by itself when there is more than one network. They also
+asked for the System merge and routing options to be reworded so users aren't confused.
+
+### Decision
+
+- **The speed beside the icon** has three choices: Automatic (the default), Always and Never. The setting is
+  `menuBarSpeedText`, saved as 'on' or 'off', and absent means Automatic (`shared/menuBarPanel.ts`
+  `speedBesideIcon`).
+  - Automatic shows it only while two or more networks are connected, counting the networks Mergelane lists and
+    leaving out any set to Don't use (ADR-0045). With one network there's nothing to combine, so just the icon
+    shows.
+  - The icon and its menu stay whatever the choice. Settings › General's switch is now "Show Mergelane in the menu
+    bar" (still `menuBarSpeed`, the name older than the menu), with "Speed beside the icon" under it: Automatic,
+    Always, Never, greyed out while the icon is off.
+  - The menu has a switch for it, "Speed beside the icon", above Settings…: a `menuitemcheckbox` drawn as a small
+    switch, as macOS's own menu bar menus show one. It shows whether the speed shows now. Choosing it saves the
+    opposite as Always or Never, and the window's Settings hears the new choice. Automatic is chosen again in
+    Settings.
+  - When the choice changes, the menu bar says its title again even when the title is now empty. Before this, an
+    empty title after a change was taken for no change, and the old speed stayed.
+- **Wording** (Networks, and the Dashboard's Other apps):
+  - "Other apps": "Mergelane’s own downloads always use all your networks. System merge spreads your other apps’
+    connections, like your browser’s, across them too."
+  - System merge: "On. Your other apps’ connections are spread across all your networks." / "Off. Your other apps
+    use only the network macOS picks." (Windows on a PC.)
+  - "Turn back on after a crash" becomes "Turn back on if the helper crashes": "If Mergelane’s helper stops
+    unexpectedly while system merge is on, it turns system merge back on by itself when it starts again." (ADR-0024:
+    only after a crash.)
+  - "Keep each site on one network" becomes "Keep each website on one network": "Recommended. Sign-ins, bank sites and
+    video calls can break when a website sees you switch networks. Each website then gets one network’s speed;
+    Mergelane’s own downloads still use them all." (ADR-0048.)
+  - The traffic list is headed "Your other apps right now", names each network as the window does (Wi-Fi, iPhone USB)
+    rather than by its device name (en0), and says "65 connections" rather than "· 65".
+  - The dropout history names networks the same way, and says "lost internet" rather than "dropped".
+  - The helper's line: "System merge needs Mergelane’s helper. Mergelane’s own downloads work without it."
+  - Routing's fallback becomes "If the chosen network disconnects, use the others": "Only matters when downloads or
+    uploads are set to one network. On: they carry on over your other networks until it’s back. Off: they pause
+    until it’s back."
+
+### Consequences
+
+- With one network, the menu bar now shows just the icon by default. A user who wants the speed anyway chooses
+  Always, in the menu or in Settings.
+- Tests: `menuBarPanel.test.ts` (`speedBesideIcon`), `OnThisMacSettings.test.tsx` (the three choices, and greyed out
+  while the icon is off), `MenuBarPanel.test.tsx` (the switch row), `useTrayStatus.test.tsx` (the menu's choice
+  reaches Settings), `SystemMergeSection.test.tsx`, `RoutingPanel.test.tsx`; end to end, `onThisMac.spec.ts`
+  (Automatic with one network, then two, the menu's switch, Settings showing Never, and Automatic again),
+  `systemMerge.spec.ts` and `dashboard.spec.ts` for the wording.
+
+## ADR-0070: The Dashboard shows the total speed of all apps; the Downloads view, the download speed
+
+**Status:** Owner, 2026-11-17. The owner updated the design (the published prototype, "Mergelane Redesign"): "In the
+dashboard, display the combined overall speed of all system activity, even when no downloads are in progress. In
+the Downloads route, show only the active download speed. Keep these metrics separate so users can clearly
+distinguish overall system speed from download speed." They also asked for the design's look: the speed on a glass
+card over the lanes.
+
+### Context
+
+- The design's Dashboard Confluence is labelled "Total speed, all apps". Each network's lane is "every byte crossing
+  each network, in and out, from every app on the Mac, Mergelane's downloads and uploads included. It keeps moving
+  when nothing is downloading." Its caption is "Includes … of downloads", or "No downloads running. This is other
+  apps." The Downloads view's Confluence is labelled "Download speed".
+- The design's Confluence floats the speed on a glass lens over the merged road (GlassLens: an SVG displacement map
+  in a backdrop filter, with a specular rim and a sheen), says "N× your fastest network", puts a swatch beside each
+  network's name and its share beside its speed, and picks a network's lane out when it is pointed at or focused.
+  The app's Confluence (M3.1) was built before those.
+- Only the helper read each adapter's counters, and only while System merge is on (ADR-0066). The Dashboard needs
+  them always, without a helper.
+- The macOS SDK (`<sys/sysctl.h>`, `<sys/socket.h>`, `<net/route.h>`, `<net/if.h>`, `<net/if_var.h>`) gives
+  `sysctl {CTL_NET 4, PF_ROUTE 17, 0, 0, NET_RT_IFLIST2 6, 0}`: one `RTM_IFINFO2` (0x12) message per adapter, an
+  `if_msghdr2` with `ifm_index` at byte 12 and `if_data64` at 32, whose 64-bit `ifi_ibytes` and `ifi_obytes` sit at 64
+  and 72 within it. This is what `daemon/internal/nics/counters_darwin.go` reads. It needs no privileges. On the
+  owner's Mac the parsed counters for `en0` matched `netstat -ibn` to within a few hundred bytes between the two
+  reads. koffi 2.16.3 declares `size_t` (`index.d.ts`).
+
+### Decision
+
+- **Counters** (`shared/interfaceCounters.ts`, `main/network/trafficCounters.ts`): the main process reads every
+  adapter's counters through libc (koffi `sysctl`, then `if_nametoindex` per network). When asked (IPC
+  `networkTraffic`), it returns each listed network's received and sent bytes a second since the last reading.
+  - Readings closer than 0.9 s share one.
+  - Readings more than 5 s apart start again, rather than average over the gap.
+  - Counters that go back (an adapter reconnected) give no speed for that reading.
+  - The Mac only for now: Windows answers null, and its Dashboard keeps the merged download speed. The Windows
+    equivalent (GetIfEntry2, as `counters_windows.go`) is a later change, to be tested on the laptop.
+- **Dashboard** (`DashboardScreen`): "Total speed, all apps". Each network's lane is its received plus sent speed,
+  from every app; the speed is their sum. It is never idle once the first reading is in. The caption is "Includes
+  X of downloads" (Mergelane's merged download speed) or "No downloads running. This is other apps.", with the
+  speed limit's line under it when one applies. "1 downloading, about … left" is now the Downloads view's alone.
+- **Downloads** (`DownloadsScreen`, its empty state too): "Download speed", Mergelane's downloads alone, as before.
+- **Confluence**:
+  - the speed sits on the glass lens (`components/GlassLens.tsx`; main.css `.mergelane-lens`), floating over the
+    road at its right, 220px wide (188px compact). The road's merge point moves left to leave the lens room. The
+    drawing is at least 152px tall (124px compact), so the lens doesn't spill out of it. A narrow layout has no
+    lens: the speed sits above the lanes, as before;
+  - "N× your fastest network" is shown when two or more lanes carry bytes and the merged speed is at least 1.05×
+    the fastest single lane;
+  - each lane has a swatch beside its name and its share of the total beside its speed. Pointing at a network or
+    its lane, or focusing it (each is focusable, and named with its speed and share), dims the others;
+  - the glass is a plain card with solid glass (`data-solid`), Reduce Transparency and Increase Contrast. Dark mode
+    follows the system's colour scheme, which is how the app sets it.
+
+### Consequences
+
+- The Dashboard's number is no longer what Mergelane downloads, and says so. It moves whenever anything on the Mac
+  uses a network, Mergelane or not. The Downloads view and the menu bar are unchanged.
+- Loopback, local copies and anything else on a listed adapter count: it is the adapter's own counter.
+- Tests:
+  - Vitest: `interfaceCounters.test.ts`, `GlassLens.test.tsx`, `useNetworkTraffic.test.tsx`, and
+    `Confluence.test.tsx` (lens, gain, share, picking a lane out);
+  - Playwright: `networkTraffic.spec.ts` (the sampler with stand-in counters, and this Mac's loopback) and
+    `dashboard.spec.ts` (with this Mac's loopback as the only network: no downloads, then a download over it with
+    "Includes … of downloads" and the lane at 100% of the total, and the Downloads view's "Download speed" with
+    "1 downloading").
+
+## ADR-0071: Three speed units, counted in 1,000s; a frosted card; the last minute of all apps
+
+**Status:** Owner, 2026-11-17. On Liquid Glass the Dashboard's card flickered, its text was hard to read, and it
+was "too glassy: make it a little glassy or frosted". The owner asked what the "Last minute" beside it was. And:
+"Ensure the application consistently supports all three speed units: Mbps, MB/s, and KB/s. Apply the selected unit
+consistently across the entire application… Ensure unit conversions and formatting are accurate and consistent."
+
+### Context
+
+- **Units.** The app had two units:
+  - MB/s counted in 1024s (formatBytes), switching to KB/s and B/s at the bottom;
+  - Mbps counted in 1000s, switching to Kbps, bps and Gbps by itself (the owner saw "106 Kbps").
+  - So Settings' "8 Mbps is 1 MB/s" was about 5% off.
+  - The design (`UNIT_OPTIONS`, `fmtSpeed`) has three: KB/s always in KB/s; MB/s, dropping to KB/s below 1 MB/s;
+    Mbps always in Mbps. All count in 1,000s, "as macOS counts".
+- **The card.** ADR-0070's lens bent the lanes with an SVG displacement filter in a backdrop filter, and glowed its
+  text. Both were redrawn for every frame of the lane markings moving under it. Over Liquid Glass's clear window the
+  text showed doubled and ghosted.
+- **Last minute.** Beside the card, the chart was Mergelane's downloads over the last minute, so it was empty
+  without a download while the card showed all apps.
+
+### Decision
+
+- **Units** (`shared/speedText.ts` `formatSpeed`, `formatSpeedPair`, `SPEED_UNITS`, `SPEED_UNIT_LABELS`): `SpeedUnit`
+  is `'kb' | 'bytes' | 'bits'`. Every speed counts in 1,000s.
+  - KB/s: whole KB/s, with a thousands separator ("27,900 KB/s").
+  - MB/s: one decimal, whole from 100 MB/s; whole KB/s below 1 MB/s, and from 999.5 KB/s up it is "1.0 MB/s".
+    (Amended by ADR-0072: MB/s is always MB/s.)
+  - Mbps: one decimal, whole from 100 Mbps, never another unit.
+  - Settings › General offers KB/s, MB/s and Mbps, in the design's order, each with a hint that gives the
+    conversion. Every place uses the one choice: the window, the Dashboard and Downloads, the speed test, limits and
+    the chart axes, the menu bar item and its menu, and Windows' tooltip and flyout.
+  - The axis labels share the separators, and never step below a hundredth of the unit.
+  - Speed limits are typed in the chosen unit, KB/s included, counted in 1,000s. Slow mode's default is 2,000,000
+    bytes a second, so it still reads 2 MB/s.
+  - Sizes (formatBytes: files, today's totals, data limits) still count in 1024s; this is about speeds. A video's
+    quality (`streamQuality`, "2.5 Mbps") is a bitrate, not a transfer speed, and keeps its own unit.
+- **The card** (`GlassLens.tsx`, main.css `.mergelane-lens`) is frosted:
+  - a 16px blur and a mostly solid fill (white 74% in light mode, a dark grey at 80% in dark mode), the same on
+    every theme, so the figure reads over Liquid Glass's clear window;
+  - a faint rim, no refraction, no glow on the text;
+  - the lane markings stop where the card begins (`markEnd`), so nothing moves behind it;
+  - solid glass, Reduce Transparency and Increase Contrast get a plain card.
+- **Last minute, all apps:** while the counters are read, `useNetworkTraffic` keeps a minute of each network's
+  speed, received and sent together, and the chart beside the card draws that. Its heading says so. Where the
+  counters can't be read (Windows), it is the downloads' last minute, as before.
+
+### Consequences
+
+- MB/s figures are about 5% higher than before for the same speed, since they now count in 1,000s. Limits saved
+  before are the same bytes a second, so a 20 MiB/s limit now reads 21 MB/s.
+- Measured on the owner's Mac with the window shown, Liquid Glass and dark mode, using `top` (percent of one core):
+  the Dashboard took 1.9% with nothing downloading and 2.3% with a 3 MB/s download under the card. The Downloads
+  screen took 4.7–6.0%. Electron's per-process readings in the same setup fell from 11.6% to 7.9% against the
+  refracting lens; those count against all cores, not one, so only the drop compares. The owner's 61% was not
+  reproduced.
+- Tests:
+  - `speedText.test.ts` (each unit, the edges, the pair);
+  - `format.spec.ts` (axes in each unit);
+  - `chrome.test.tsx` (the three-way switch) and `SettingsScreen.test.tsx` (the hints);
+  - `GlassLens.test.tsx` and `Confluence.test.tsx` (the markings stop at the card);
+  - `useNetworkTraffic.test.tsx` (the minute kept);
+  - `dashboard.spec.ts` (the chart draws real loopback traffic).
+  - Tests that gave speeds in MiB now give them in 1,000s.
+
+## ADR-0072: The chosen speed unit is the only one shown (amends ADR-0071)
+
+**Status:** Owner, 2026-11-17: "i have selected MB/s still seeing kbs fix this". ADR-0071 followed the design, where
+MB/s drops to KB/s below 1 MB/s. The owner wants the unit chosen to be the unit seen, everywhere.
+
+### Decision
+
+- `formatSpeed` shows a speed only in the chosen unit: KB/s, MB/s or Mbps, still counted in 1,000s.
+  - KB/s: whole, with a thousands separator.
+  - MB/s and Mbps share one rule, so a slow speed still reads in the chosen unit instead of switching unit or
+    showing zero:
+    - whole from 100;
+    - one decimal from 1 ("27.9 MB/s");
+    - two decimals below 1 ("0.05 MB/s");
+    - three below a hundredth ("0.002 MB/s");
+    - "0" for nothing.
+  - The menu bar's pair says the chosen unit once: "↓0.05 ↑0.002 MB/s".
+- Settings' MB/s hint: "Megabytes per second, always. 1 MB/s is 1,000 KB/s, or 8 Mbps."
+- Chart axes follow the same unit, down to a hundredth of it ("0.02 MB/s").
+
+### Verification
+
+- `e2e/speedUnits.spec.ts`, new: with a 0.3 MB/s download running, it chooses each unit in Settings, then reads the
+  Dashboard, the downloads list, the download's details, Networks, the menu bar item and its menu. It fails if any
+  other unit appears. Brought back, the old drop to KB/s below 1 MB/s made it fail; with this rule it passes.
+- `speedText.test.ts` (every unit only ever in itself, at slow and fast speeds, and the pair) and `format.spec.ts`
+  (axes in each unit).
+
+## ADR-0073: The daemon follows gVisor's `go` branch and pins a patched Go toolchain
+
+**Status:** Proposed (2026-11-23), in the Go module update the owner approved with the dependency plan.
+
+### Context
+
+- gVisor is built with Bazel. For Go users it keeps a synthetic `go` branch that standard `go` tooling can build
+  (gVisor README, "Using `go get`": `go get gvisor.dev/gvisor/pkg/tcpip/...@go`). The daemon already used a
+  commit of that branch, the same one tun2socks v2.7.0 requires.
+- The `go` branch head of 2026-11-23 declares `go 1.27.3`, so `go get` raised the daemon's `go` line from 1.27.
+- With x/net v0.63.0, x/sys v0.50.0 and that gVisor, govulncheck still reported one advisory the daemon's code
+  reaches: GO-2026-6859, an HTTP/1 server crash in `net/http`, fixed in Go 1.27.4. The daemon's only HTTP server
+  is the `-pprof` profiler: off by default and loopback only.
+
+### Decision
+
+- gVisor is updated to the `go` branch head, as its README says. A commit closer to the weekly release tag was
+  tried first; the Go proxy timed out fetching it, so it could not be pinned.
+- `daemon/go.mod` gets `toolchain go1.27.4` (`go get toolchain@go1.27.4`). With the default `GOTOOLCHAIN=auto`,
+  the `go` command downloads that release and checks it against the Go checksum database before it builds, so the
+  shipped daemon has the fixed standard library even on a Mac with Go 1.27.3 installed. CI's `setup-go` reads the
+  same file (`go-version-file: daemon/go.mod`).
+- The `go` line stays at what the dependencies require (1.27.3); the `toolchain` line moves with Go's security
+  releases.
+
+### Verification
+
+- `go build`, `go vet` and staticcheck v0.8.2 pass for macOS arm64 and Windows x64 and arm64.
+- `go test -race ./...`: 14 packages pass.
+- govulncheck v1.10.0: "No vulnerabilities found" for macOS and Windows, down from 1 reached (Go standard library)
+  and 7 present but not reached (x/net) on `main` built with Go 1.27.3.
+- The built `mergelane-daemon` reports go1.27.4 and `minos 13.0`.
+
+## ADR-0074: app.asar lists what goes in, and the build checks it
+
+**Status:** Proposed (2026-11-23), the packaging fix the architecture audit found and the owner asked for.
+
+### Context
+
+- `electron-builder.yml`'s `files` only listed what to leave out, so everything else in `app/` went into `app.asar`.
+  0.6.0's archive held 217 MB of files, 135 MB of which the app never reads:
+  - the browser extension's uBO Lite build cache, `extension/.cache` (66 MB), and its Chrome and Firefox builds,
+    `extension/dist` (66 MB). The packaged app copies the extension from `Contents/Resources/browser-extension`
+    (`browsers.ts`, `bundledExtension`), which `extraResources` fills; the copy in the archive was unused;
+  - `e2e/`, Playwright's `test-results/`, `scripts/`, `patches/`, the tsbuildinfo files and test and build configs;
+  - `app/LICENSE`, Plexo's MIT notice, which also ships in `Contents/Resources/LICENSE` and, in full, in
+    `THIRD-PARTY-NOTICES.md`.
+- electron-builder 26.18 ("Application Contents"): when `files` has an include pattern, `**/*` is no longer
+  assumed; `package.json` and the production `node_modules` are always included, and in `node_modules` only
+  exclusions count.
+
+### Decision
+
+- `files` names what goes in: `out/**` (what electron-vite builds) and `resources/**` (the icons the main process
+  imports), less `resources/bin` and `resources/bin-win`. The koffi and WebRTC exclusions stay.
+- `scripts/check-package.mjs`, the `afterPack` hook (it replaces `check-torrent-package.mjs` and keeps its WebRTC
+  check), fails the build when the archive holds anything at its top other than `package.json`, `node_modules`,
+  `out` and `resources`, or holds the media tools or the WebRTC packages. A folder added to `app/` later stays out
+  of the app, and if a rule ever lets one in, the build says which.
+- `electron-builder.win.yml` extends these rules, so the same holds for the Windows builds.
+
+### Verification
+
+- `scripts/check-package.test.mjs` (node:test): 8 tests, 100% of `check-package.mjs`'s lines, branches and
+  functions. Run against 0.6.0's archive, the check rejects it, naming those files.
+- A Mac build with the new rules: `app.asar` 30.9 MB, down from 214.8 MB in 0.6.0 (135 MB from this change; the
+  rest from moving the window's libraries to devDependencies). The app bundle is 571 MB, down from 782 MB.
+- `scripts/ci/package-test.sh --local` on that DMG passes: signatures, metadata, bundled programs, and the app
+  reaches ready.
+
+## ADR-0075: Windows is tested on GitHub's Windows machines while there is no Windows PC
+
+**Status:** Owner, 2026-11-23: "i dont have a windows machine at the moment can you do your own testing", then chose
+GitHub's Windows machines over a local virtual machine or waiting, and said "merge #104" to add the workflow.
+Amends ADR-0020 (CI paused) for this one workflow, which runs only when started by hand.
+
+### Context
+
+- The Windows test kit (ADR-0054) had never run: the owner's laptop run was still pending.
+- GitHub's standard runners are free and unlimited for public repositories (docs: "Billing for GitHub Actions"),
+  for Windows on x64 (`windows-latest`, Windows Server 2025) and on arm64 (`windows-11-arm`, Windows 11).
+- They run everything as administrator with User Account Control off (docs: "Administrative privileges"). The kit
+  refuses administrator rights, and the System merge test waits for a typed YES.
+- GitHub starts a `workflow_dispatch` workflow only if its file is on the default branch (docs: "Manually running a
+  workflow"); a run then uses the branch named with `--ref`.
+
+### Decision
+
+- `.github/workflows/windows-test.yml` (on `main` through #104): a macOS job builds one kit per chip as `release.yml`
+  builds the release; a Windows job per chip runs the daemon's Go tests from the source, the kit, its report reader
+  and the System merge test; the kits are deleted when the run ends, the reports kept for 14 days.
+- Only where `GITHUB_ACTIONS` is `true` and `RUNNER_ENVIRONMENT` is `github-hosted`: the kit runs with administrator
+  rights and says so in its report (`elevated`, `onRunner`), and the System merge test starts without the YES. On a
+  PC both behave as before; `kit.test.mjs` checks the conditions.
+- Tests that show a normal user refused skip when elevated (`elevated()` asks `platform.IsAdmin`; `os.Geteuid` is -1
+  on Windows). The laptop, as a normal user, still has to show those.
+
+### What the first runs found (all fixed)
+
+- **The kit:** it stopped on a process path read twice while the process quit; its report crashed with
+  `OutOfMemoryException`, because Windows PowerShell 5.1's `Get-Content` adds provider properties to each line and
+  its `ConvertTo-Json` writes them out (Microsoft's `ConvertTo-Json` page: PowerShell 7.2 stopped that); its Go
+  programs couldn't find `shared/fixtures`. `Read-Lines` uses `File.ReadAllLines`, results keep only their table,
+  and the kit ships the fixtures at `go/shared/fixtures`.
+- **Go tests that assumed macOS** in files with no build tag: `/usr/bin/true` and `/bin/sh`, sockets in `/tmp`,
+  Unix permissions and error words, root checks. They moved to `!windows` files, use Windows' own words, or skip
+  when elevated; the nmhost command test talks to a real named pipe on Windows. `runCommand` moved, unchanged, to
+  `platform_unix.go`, its only user. New: `TestPrepareSecuresTheDirectory` checks the Windows state folder's owner,
+  protected DACL and entries against `StateDirSDDL`.
+- **One race in the code:** the SOCKS5 server refused an unsupported command before reading the rest of the request
+  and closed with it unread, so Windows reset the connection and could discard the refusal (failed once on x64).
+  `refuseEarly` closes the sending side first and drops what was sent. The shipped helper doesn't serve SOCKS5, so
+  users never met it.
+
+### Verification
+
+- Run 45251499528 (`windows-ci`), both chips: the daemon's Go tests pass natively (the kit's 13 packages) and as the
+  kit's 13 programs; Mergelane installs, opens (window, browser bridge, both helpers say the version, Open with for
+  .torrent and .nzb) and uninstalls cleanly; the Downloads folder is unchanged; the report says `elevated` and
+  `onRunner`; the System merge test passes every step (service, Wintun adapter, capture routes, internet while
+  merging, the helper killed and restarted by Windows with its routes removed, merging left off after the crash,
+  nothing left after removal).
+- macOS: `go test -race ./...` passes (14 packages, 83.8%); vet and staticcheck pass for macOS and Windows x64 and
+  arm64; the kit scripts' tests pass (96).
+
+## ADR-0076: The extension's two settings pages read as one
+
+**Status:** Owner, 2026-11-24: asked for a better settings screen for the browser extension, showing both Mergelane's
+options page and uBO Lite's settings page, then chose "Both pages" over Mergelane's page only.
+
+### Context
+
+- The extension has two settings pages: Mergelane's own (`options.html`: capture, sites, the connection) and uBO
+  Lite's (`dashboard.html`: filtering mode, filter lists, custom filters), which ADR-0063 merges in at build time.
+- They looked like two products: uBO Lite's page has its own fonts, colours, square buttons and tabs, and the only
+  way between them was a button that opened uBO Lite's page in a new tab, with no way back.
+- Mergelane's page showed whether it reached Mergelane only at the bottom, put the size field for small files before
+  the switch it depends on, and had two footer links to the same address.
+
+### Decision
+
+- **One header on both pages,** drawn as the app's Settings screen draws its own (`ui.css` `.page-top`): the name,
+  then Downloads and Ad blocking as the app's segmented control. They are links between the two pages, in the same
+  tab. uBO Lite's own tabs (Settings, Filter lists, Custom filters, About) sit under it as a second row.
+- **Mergelane's page** shows the connection beside the name, with Open Mergelane when it is closed. The small-file
+  size sits under its switch. Capture's explanation changes with the switch. A notice appears when Mergelane's own
+  Settings › Browser extensions has stopped sending downloads. The sites field has a visible label and says what
+  is wrong inline. The ad-blocking row is a link to uBO Lite's page.
+- **uBO Lite's page in Mergelane's look** through `extension/src/ubol-theme.css`, linked after uBO Lite's own
+  stylesheets. It maps uBO Lite's colour and size custom properties to the app's tokens, and draws its tabs, mode
+  cards, checkboxes, buttons and fields as the app's components. uBO Lite's markup, wording and behaviour are
+  unchanged apart from three new patches in `scripts/adblock/ubol.mjs`: the stylesheet link, the shared header,
+  and `dashboard.js` leaving the header's two links in the same tab (it opens every other link in a new one).
+- As every patch, each must find its text exactly once, so an update of the pinned build that moves one stops the
+  build. The stylesheet can't fail the build that way: a uBO Lite update that renames a class would only lose that
+  part of the look, so each update of the pin is looked at on both pages, light and dark.
+
+### Verification
+
+- `options.test.ts`: 19 tests on the page's real markup, 100% of `options.ts` (now in Vitest's covered list).
+- `ubol.test.mjs`: the three patches apply to a stand-in build and to the pinned builds in the cache (28 tests,
+  `ubol.mjs` 100% of lines).
+- `extensionAdblock.spec.ts`: the settings test now follows the link to uBO Lite's page in the same tab, checks the
+  shared header and Mergelane's font there, and goes back through Downloads; all 10 tests pass, with no errors on
+  the extension's pages. `extension.spec.ts` (the popup, which shares `ui.css`) passes, 4 tests.
+
+## ADR-0077: Progress is saved every 2 seconds, flushed to the drive, and a crash resumes what was running
+
+**Status:** Owner, 2026-11-26: approved Phase 1 of `docs/plans/2026-11-new-features-plan.md` (feature 5, crash-safe
+resume), then took the plan's recommendations, including D5 (recover at the next launch, no relaunching) and D6
+(downloads running at a quit carry on too).
+
+### Context
+
+- A running download saved its chunk map every 15 s. A crash, a force quit or a power cut could lose up to 15 s of
+  data, which was then fetched again.
+- The chunk data was flushed before the map was written, and the map was written through a temporary file and a
+  rename, so the map never claimed bytes that weren't on disk. But the map's own file and its folder were not
+  flushed, so a power cut could still lose or garble the rename.
+- After any restart, downloads came back paused: a crash and a quit looked the same, and the user had to resume
+  each one.
+- On macOS, Node's `FileHandle.sync()` already asks the drive to flush its own cache. libuv's `uv__fs_fsync` (src/
+  unix/fs.c, v1.52.1, the version in Electron 45's Node 24.22.3) calls `fcntl(F_FULLFSYNC)`, then F_BARRIERFSYNC,
+  then `fsync`. Apple's `fsync(2)` man page says plain `fsync` would not flush the drive's cache. No koffi call is
+  needed.
+
+### Decision
+
+- **Every 2 seconds** while a download runs (`shared/recovery.ts`, `CHECKPOINT_MS`), and four times as long as the
+  last save took on a drive that is slow to flush, up to 15 s. A run that starts or resumes saves at once too, so a
+  crash in its first seconds still finds it running (`chaos.spec.ts` found this: Pause, Resume, then a crash
+  brought it back paused).
+- **In this order** (`shared/journal.ts`): take the map as it stands, flush the data, write the map to
+  `manifest.json.tmp` and flush it, rename it over `manifest.json`, flush the folder (macOS; Windows can't open a
+  folder for this). A property test with a model of a drive that loses unflushed writes checks the order
+  (`journal.test.ts`).
+- **A save cut off at its rename** leaves a garbled or missing manifest and a whole temporary file. The launch reads
+  the temporary file then, instead of discarding the download.
+- **Crash or quit:** `session.json` in userData says whether the last launch quit cleanly. It is written (flushed)
+  at launch with `cleanExit: false`, and with `cleanExit: true` only after a quit has paused and saved every
+  download. While anything downloads, a heartbeat notes each download's bytes every second (not flushed). With no
+  record, a save that still says "downloading" counts as a crash.
+- **After a crash or a quit,** downloads that were running take their turns again from their last save, ahead of
+  those that were waiting, which keep their places (D6). A quit marks the ones it pauses (`resumeAtLaunch` in the
+  manifest), so a download the user paused stays paused. Only a crash shows the note.
+- **The note:** Downloads shows "Mergelane recovered after quitting unexpectedly", with how many downloads were
+  picked up, how long before it quit their last save was, and how much is fetched again, from the heartbeat. When
+  the heartbeat didn't survive (a power cut), it leaves the numbers out. The inspector shows "progress saved N s
+  ago" while a download runs. Settings › Downloads › "If something goes wrong" says progress is saved every 2
+  seconds, always on.
+- **Not done:** Mergelane doesn't reopen by itself after a crash, as the prototype's overlay says. Nothing can
+  relaunch an app after `kill -9` or a power cut without a launchd job, which CLAUDE.md rules out (plan D5).
+
+### Consequences
+
+- About 10–20 ms of flushing per save on the owner's internal SSD (measured: 7–17 ms for 80 MB of data, 9–15 ms for
+  the map and folder), so about 1% of the time. Slower drives save less often.
+- Tests that expected a download to come back paused after a kill or a quit now expect it to carry on, each still
+  checking what it was written for: `recovery.spec.ts` (kill, quit, and the sealed sign-in sent again),
+  `hedge.spec.ts` (kill), `streamDownload.spec.ts` and `youtubeDownload.spec.ts` (quit: nothing fetched twice, the
+  segment sizes read from the save), `torrent.spec.ts` (quit: pieces not fetched again, measured against the bytes
+  the save holds; the chosen files kept), `speedTestUi.spec.ts` (a quit during a speed test: nothing stays held) and
+  `chaos.spec.ts` (its restart step: a running download carries on, a paused one stays paused). A new test checks
+  that one the user paused stays paused across a quit.
+
+### Verification
+
+- Unit: `recovery.test.ts` and `journal.test.ts` (100% of `recovery.ts` and `journal.ts`), `RecoveredBanner.test.tsx`,
+  `SafetySettings.test.tsx`, and a new inspector test for "progress saved N s ago" (100% of each changed renderer
+  file except `DownloadsScreen.tsx`, 98.9% of lines).
+- e2e (`recovery.spec.ts`): a killed download resumes by itself and the note shows; saves arrive at most 2.6 s apart
+  and a crash refetches less than 5 s of data; the queue carries on in its order after a crash; a save cut off at its
+  rename is read from its temporary file; a clean quit leaves no note.
+
+## ADR-0078: A link that stops working stops the download at its progress; a fresh one carries it on
+
+**Status:** Owner, 2026-11-26: approved Phase 1 of `docs/plans/2026-11-new-features-plan.md` (feature 6,
+expired-link recovery) and the plan's recommendations.
+
+### Context
+
+- Signed links (S3, CloudFront, Google Cloud Storage, Azure, many sites' own) stop working after a while. Mid-download,
+  every request was then refused, and each stream spent its five strikes on each network before the download failed
+  with "This link no longer works".
+- A fresh link could already replace the old one (`relink`, from the Paste a new link dialog, or "Resume it" when the
+  browser handed over a link matching a failed download by name, size and strong ETag). It didn't keep the fresh
+  link's ETag or date, and a fresh signed link often comes with another ETag, so the browser rarely matched.
+
+### Decision
+
+- **Telling a link that stopped** (`shared/linkExpiry.ts`): a 401, 403 or 410 on a range request is a refusal; 404
+  isn't (a removed file, a typo). Refusals are counted in a row, on any network, and the count starts over whenever
+  bytes arrive. A signed link (a query key such as `X-Amz-Signature`, `Expires`, `Signature`, `sig`, `se`, `token`)
+  has stopped after 2 in a row; any other after 3 in a row on every network it can use, so a server that turns some
+  connections away with a 403, while the others keep receiving, isn't taken for one.
+- **Then** the download stops at once, its progress kept, and fails with "The link stopped working. Paste a fresh
+  one to carry on." and `problem: { kind: 'link-expired' }` on its state (no new status: it sits in Needs attention
+  with the other failed ones). Running again clears it.
+- **Its details** show the design's fresh-link panel: "The link expired at N%", where it carries on from, a field for
+  the fresh link, "Open the download page" when the browser said which page it came from, and, with the setting
+  on, that clicking it again in the browser works too. What isn't a link is refused there; everything else is checked
+  in the main process.
+- **Checking a fresh link** is as before (same size, range support, sampled bytes of what's downloaded), plus: a link
+  of another size whose file has another name too is refused as "That link is for {name}, not this download. Add it
+  as a new download instead."; the fresh link's ETag and date are kept and accepted as this download's version; and
+  `relinked` records where it carried on, which its details show for 10 s ("Same file: the size and the bytes already
+  downloaded match. Continuing from N%."). The prototype's "the server's file tag" is not what is checked, so the
+  copy says what is.
+- **From the browser:** a download handed over again matches one whose link stopped on its name and size alone (the
+  bytes are still compared before anything is written). With Settings › Downloads › "Pick up fresh links from the
+  browser" on (the default), it carries on by itself and a notification says so; off, or if the check fails, it is
+  offered in New download as before. No change to the bridge protocol.
+
+### Verification
+
+- Unit: `linkExpiry.test.ts` (100% of `linkExpiry.ts`), `FreshLink.test.tsx` (100% of lines of `FreshLink.tsx`),
+  `SafetySettings.test.tsx`, `format.test.ts` (`format.ts` joins the covered list, 100% of lines), a new inspector
+  test and a new `downloadActions` test.
+- e2e (`expiredLink.spec.ts`): a signed link refused mid-download stops it after fewer than 10 refusals and a fresh
+  one carries it on with nothing fetched twice; a link to another file is refused with the message above; a server
+  refusing every third request is no expired link; from the browser, the download carries on by itself and the
+  notification says so; with the setting off, it is offered in New download. `download.spec.ts`'s expired-link test now
+  checks the new message and `problem` instead of "status 403". Full suite: 843 passed, 5 skipped, 0 failed.
+
+## ADR-0079: Keeping the computer awake is a setting; the end of the queue can sleep or shut it down
+
+**Status:** Owner, 2026-11-26: approved Phase 1 of `docs/plans/2026-11-new-features-plan.md` (feature 7) and the plan's
+recommendations, D10 included.
+
+### Context
+
+- Mergelane already held a `powerSaveBlocker('prevent-app-suspension')` while anything downloaded ("Keeps system
+  active but allows screen to be turned off", Electron's docs), with no way to turn it off.
+- Nothing happened when the queue finished, and nothing in the app could sleep or shut the computer down.
+
+### Decision
+
+- **Settings › General › "On this Mac":** "Keep the Mac awake while downloading" (on unless turned off) and "When the
+  queue finishes": Do nothing (the default), Sleep or Shut down. "PC" on Windows.
+- **The end of the queue** (`shared/queueEnd.ts`): a run that ends by itself (finished or failed) with nothing left
+  to come on its own — nothing running, nothing waiting for a turn — starts a 60-second countdown. One waiting for a
+  time or for the schedule's hours doesn't hold it up; the notice says when it starts (plan D10). A pause, a cancel
+  or the setting set to Do nothing starts none; a download starting during it, Cancel, or turning the setting to Do
+  nothing stops it. The computer stays awake through it.
+- **The notice** (the design's `QueueDoneNotice`): "The queue is done", the seconds left, Cancel and "Sleep now" /
+  "Shut down now"; a notification too, for a closed window. The sidebar says "Keeping this Mac awake[, then sleep]".
+- **Asking the system politely** (`shared/powerCommand.ts`, `main/power.ts`):
+  - macOS sleep: `pmset sleepnow`.
+  - macOS shut down: the kAEShutDown Apple event (`'aevt'`/`'shut'`, AERegistry.h) to loginwindow, through
+    osascript. Apple's QA1134: such a shutdown "can be cancelled by running applications". The app gains
+    `com.apple.security.automation.apple-events` and `NSAppleEventsUsageDescription`. Apple's docs don't say how
+    macOS treats an Apple event sent by osascript on an app's behalf, so this must be checked on a built app.
+  - Windows sleep: `Application.SetSuspendState(Suspend, false, false)` through PowerShell ("false to cause Windows
+    to send a suspend request to every application").
+  - Windows shut down: `shutdown /s /t 0`, never `/f`, and never a time-out above 0, which "implies /f".
+  - When the system refuses, a notification says so and what to do.
+
+### Verification
+
+- Unit: `queueEnd.test.ts` and `powerCommand.test.ts` (100%), `QueueEnd.test.tsx` (100% of lines).
+- e2e (`queueEnd.spec.ts`, with a 3-second countdown and the power action recorded, never run): the last download
+  done counts down and asks for sleep; Cancel stops it; no countdown while work is left or after a pause; a download
+  starting stops it; Do nothing asks nothing.
+- **Not verified, for the owner:** sleep and shut down on a built app, on the Mac (including the Automation prompt) and
+  on the Windows laptop, with an unsaved document open for the shutdown.
+
+## ADR-0080: Download history is kept in SQLite, every download started, until the setting's time
+
+**Status:** Owner, 2026-11-26: approved Phase 2 of `docs/plans/2026-11-new-features-plan.md` and its recommendations,
+D4 (Node's `node:sqlite`), D7 (Download again opens New download) and D13 (links sealed).
+
+### Context
+
+- History was `userData/history.json`: the last 500 finished downloads, the list's Finished group. Removing one from
+  the list forgot it; a cancelled or removed unfinished download was never kept.
+- The plan's History place needs every download ever started, searchable, kept for a time the user chooses.
+
+### Decision
+
+- **The store:** `userData/mergelane.db`, opened with Node's built-in `node:sqlite` (`DatabaseSync`; "Release
+  candidate" in Node 24, Electron 45's 24.22.3), one connection in the main process (`main/store/database.ts`). No new
+  dependency; the build keeps `require("node:sqlite")` as Node's own. Settings from sqlite.org: WAL ("does not work
+  over a network filesystem"; userData is local), `synchronous=FULL` (NORMAL "might roll back following a power
+  loss"), `secure_delete=ON`. Schema versions in `PRAGMA user_version`, each migration in a transaction. A file that
+  fails `quick_check`, or can't be opened, is renamed `mergelane.db.damaged-<time>` (with its -wal and -shm) and a new
+  one started. File mode 0600.
+- **What it keeps** (`main/store/historyStore.ts`): one row per download, written when it starts (or found at launch
+  from before), completed when it finishes, marked stopped when an unfinished one is removed from the list. Removing
+  a finished one from the list, or Clear finished, only takes it out of the list. The list's Finished group is the
+  finished rows still in the list (at most 500, the oldest leaving the list for History alone), as `listHistory`
+  returned before.
+- **Links:** the link is stored without its query (where signed links carry their signature); the whole link is
+  sealed with the keychain (`secrets.ts`), and kept as it is only when it has no query or the computer can't seal.
+  Download again and Copy link ask for the whole link (`history:link`).
+- **History place** (the design's `HistoryScreen`): every download, the unfinished ones in the list live from the
+  window's own state; search by name, site and link; All / On disk / Not in the list / File missing with counts;
+  groups by when; Download again (opens New download filled in, D7), Show in Finder, Copy link; "Kept …, only on this
+  Mac".
+- **Settings › Downloads › "Duplicates and history":** Keep download history (30 days, A year, Forever: the default)
+  and Clear history (forgets what's no longer in the list, then VACUUM). The time is applied at launch, when changed,
+  and daily; only entries no longer in the list are ever forgotten.
+- **Bringing history.json in:** once, at first open, then renamed `history.json.imported` (deleted in a later release).
+  Entries of kinds this version doesn't read (an old build's Telegram ones) are left out, as before.
+- **Diagnostics:** unchanged. The bundle lists the finished downloads in the list, their links cut to the host
+  (`shared/diagnostics.ts`); the database itself never goes in.
+
+### Verification
+
+- Unit: `history.test.ts` (100% of `shared/history.ts`), `HistoryScreen.test.tsx`, `HistorySettings.test.tsx`.
+- e2e (`history.spec.ts`): removed from the list it stays, and Download again gets the whole link; stopped, missing and
+  live entries say so; filters and search; Clear history forgets only what's out of the list; history.json brought in,
+  and 30 days forgets only what's out of the list; the file is 0600 and holds no signed query in the clear; a damaged
+  file is set aside. `removal.spec.ts` now holds the save at the store's test gate instead of history.json's rename;
+  the Telegram test in `recovery.spec.ts` hands its old entries over through history.json, the import.
+
+## ADR-0081: A warning before downloading something already had: the same link, or the same file by its SHA-256
+
+**Status:** Owner, 2026-11-26: approved Phase 2 of `docs/plans/2026-11-new-features-plan.md` and its recommendations,
+D8 (the same torrent by its info hash) and D9 (name and size alone never warn).
+
+### Context
+
+- The plan's feature 4: New download says when a link is one the user already has, or is downloading, so they don't
+  fetch the same file twice. The design's `findDuplicate` and `DuplicateNotice`.
+- History (ADR-0080) now keeps every download started, so there is something to compare with.
+
+### Decision
+
+- **The rules** (`shared/duplicates.ts`, pure). The candidates are the downloads unfinished in the list, and the
+  finished ones in History whose file is still where it was saved; the newest wins.
+  - **Same link:** the same link without its query, or the same site and file name. Links are compared without their
+    query because History keeps them that way (ADR-0080) and a signed link's query changes each time; a fresh signed
+    link to the same file on the same site is the same link, which the design's "same host and file name" rule says
+    anyway.
+  - **Same torrent:** the same info hash, whatever link or trackers it came by (D8).
+  - **Same file from another site** (setting "Link or file" only, HTTP only): the same name and size, another site, and
+    the SHA-256 that site publishes equals the one Mergelane worked out when it finished. A name and size match alone
+    never warns (D9).
+- **Mergelane's own SHA-256:** worked out when an HTTP or stream download finishes, in a worker thread
+  (`main/download/fileHash.ts`, 1 MiB reads), and kept in History (`downloads.sha256`, schema 2). A torrent or NZB
+  folder has none.
+- **What a site publishes** (`shared/digests.ts`), checked against the RFCs:
+  - `Repr-Digest` (RFC 9530), `sha-256=:<base64>:`. It covers "the entire selected representation data", so a range
+    response's still gives the whole file's, which is what the probe gets.
+  - `Digest` (RFC 3230, SHA-256 from RFC 5843) is obsoleted by RFC 9530 and was implemented inconsistently, so it is
+    taken only when it says SHA-256 and decodes to 32 bytes, or to the 64 hex characters RFC 5843's own example uses.
+  - A `.sha256` file beside the link (`main/download/siblingDigest.ts`): the digest alone, `sha256sum` lines and BSD
+    `SHA256 (name) = …` lines; where lines name files, only this file's counts. Asked for only when a finished file of
+    the same name and size came from another site, so the extra request is rare. One `GET`, http or https only, no
+    cookies, 5 seconds, at most 16 KiB read.
+- **Where it is asked:** New download asks the main process (`history:find-duplicate`) once its link is checked,
+  rather than the plan's `ProbeResult.duplicate`, so the same answer serves a pasted link, one from the browser, and a
+  torrent, and the setting is read where it is kept.
+- **The notice** (`DuplicateNotice.tsx`, `role="status"`, caution colours): "This is already downloading" / "It's in
+  your list, N% done." with Show in list, or "You already have this file" / "Downloaded … to …, size." with Show in
+  Finder; then "Same link." or "Same file from {host}: the name and size match, and so does the SHA-256 this site
+  publishes." The button reads Download again. A link that resumes a stopped download shows no notice: that one says
+  it resumes.
+- **The setting:** Settings › Downloads › "Duplicates and history", "Warn before downloading something you already
+  have": Off, Same link, Link or file (the default).
+
+### Verification
+
+- Unit: `digests.test.ts` and `duplicates.test.ts` (100% of lines), `DuplicateNotice.test.tsx`, `useDuplicate.test.tsx`,
+  and new cases in `NewDownloadDialog.test.tsx` and `HistorySettings.test.tsx`.
+- e2e (`duplicates.spec.ts`): the same link finished (Download again) and still downloading (Show in list); the same
+  file from another site by `Repr-Digest`, and by a `.sha256` file, and not by one naming another file; the same name
+  and size with nothing published is no duplicate; Off says nothing and Same link ignores another site's copy; the same
+  torrent by its info hash.
+
+## ADR-0082: Daily usage is recorded now, for Reports later: bytes per network a day, and the time merging saved
+
+**Status:** Owner, 2026-11-26: approved Phase 2 of `docs/plans/2026-11-new-features-plan.md` and its recommendations,
+D11 (a day's time saved worked out minute by minute) and D12 ("Clear history" leaves reports alone).
+
+### Context
+
+- Reports (the plan's feature 8, Phase 3) show each network's share of what was downloaded each day, and the time
+  merging saved. They need weeks of real data on the day they ship, so the recording starts in Phase 2, with no screen
+  yet.
+- Every byte a download receives already goes through `network/limits.ts` (`take`), which counts it against the
+  network's data limit. Uploads (`countUpload`) and speed tests (`countUsage`) go through other calls.
+
+### Decision
+
+- **What is counted:** only what downloads receive, handed on by `Limits.take` (`onReceived`), so "Downloaded" means
+  what it says. Not uploads to torrent peers, not speed tests.
+- **Where:** `mergelane.db`, schema 3.
+  - `usage_days`: one row per local day and network, with its bytes and its name and kind. The name and kind are kept
+    because the network may be gone later; a renamed network keeps its id and takes the new name.
+  - `usage_saved`: one row a day, with the seconds that had traffic, the time merging saved, and the fastest merged
+    speed held for 5 seconds (the same as the Dashboard's "fastest today").
+- **When:** counted in memory (`shared/usage.ts` `UsageTally`, pure), written once a minute and at quit, in one
+  transaction (`main/store/usageStore.ts`). A crash loses at most a minute's count. A write that fails keeps its counts
+  for the next.
+- **Time saved**, "against your fastest single network": `time × (total ÷ busiest network's bytes − 1)`, zero when one
+  network carried everything.
+  - A finished download's own figure uses its active time, start to finish with pauses left out, and goes in
+    `downloads.active_ms` and `downloads.saved_ms`.
+  - A day's figure is worked out minute by minute over every download together, with the seconds that had traffic as
+    the time (D11). Adding up each download's own figure would count a minute once for each download running in it;
+    a minute's figure can never be more than the minute.
+- **Days** are local dates as counted. UTC offsets are whole minutes, so a minute never spans two days. When the clock
+  goes back, the minute being counted is closed and a new one started.
+- **Read:** `usage:report` gives every day from a date: what is written, plus what is counted but not yet written.
+  Reports will read it; nothing in the app shows it yet.
+- **Kept:** every row; one row per network per day is tiny. Clear history does not clear it (D12).
+
+### Verification
+
+- Unit: `usage.test.ts` (99% of `shared/usage.ts`): the formula, active time, local midnight, the minute rule with
+  overlapping downloads, the clock going back, the day's fastest, pending counts, putting back failed counts, and
+  merging with what was written.
+- e2e (`usage.spec.ts`), run 5 times over with two networks:
+  - a download over two networks is counted for today on each, with time saved, and written at quit, its own time
+    saved included;
+  - a later launch adds to the same day;
+  - Clear history leaves usage alone;
+  - a report from tomorrow is empty.
+
+## ADR-0083: Hot-swap handover: a dropped network's blocks go straight to the networks left, and the app says so
+
+**Status:** Owner, 2026-12-03: approved Phase 3 of `docs/plans/2026-11-new-features-plan.md` (feature 1) and its
+recommendations.
+
+### Context
+
+- When a network drops mid-download, its streams were retired and their blocks went back to the queue, but the
+  networks still up picked them up only at their next poll (every 250 ms), and only grew their stream count when the
+  doubling rule allowed. A network that kept its address but carried nothing was caught only after 5 s of silence, a
+  20 s stall timeout or the slow-stream refresh.
+- Nothing recorded a handover: not the download, not the dropouts log, not the merge diagram.
+
+### Decision
+
+- **What counts as a drop:** a network in use that goes `offline` (its interface went away) or `unreachable` (it stopped
+  getting through). Not one the user switches off, and not one that reaches its data limit: those are choices, not
+  failures, and nothing is "handed over" (this narrows the plan's step 1, which listed `off` too).
+- **Release at once** (`httpTransfer.ts` `handOver`, called from `reconcile` before streams retire): the blocks the
+  dropped network was fetching (not its hedges) are marked released. The scheduler (`scheduler.ts`
+  `nextWaitingBlock`) hands released blocks out first, the longest waiting first. A released block stays away from the
+  network that dropped it while any other network has a stream, free or not: the one stream an unreachable network
+  keeps asking would otherwise take it back and stall it again. With no other network left it is taken anyway, so it
+  is never stranded.
+- **Wake the others:** a stream with nothing to do now waits with `backOff`, which a nudge cuts short. When a released
+  block goes back to the queue, the idle streams on the other networks are nudged and look at once.
+- **Absorb on Auto** (`ConcurrencyController.absorb`): the networks left take the dropped network's stream count over at
+  once, an even share each, never past their limit (the most, their share of the network, a server's ceiling, the
+  disk's cap), and no more than the waiting work can keep busy. A count the user picked is left alone. **No decay
+  timer** (the plan proposed one at 30 s): inside the limit this is only growing sooner than doubling would, so the
+  controller's own rules carry on from there unchanged; when the dropped network returns, it rejoins with its starting
+  streams as any joining network does.
+- **Catch quiet networks sooner** (`HANDOVER_SILENCE_MS` = 1.5 s, test knob `MERGELANE_E2E_HANDOVER_SILENCE_MS`): a
+  network that was delivering and has received nothing for 1.5 s, while another network is delivering, is marked
+  `unreachable` and its requests called off, so its blocks are handed over. It must also have a request that has been
+  waiting all that time, or a request that just failed to connect. Quiet that something else explains doesn't count: a
+  full disk writer, or a speed limit holding reads back (each attempt records until when `Limits.take` holds it).
+- **Measure** (`shared/handover.ts` `HandoverTracker`, pure): from when the drop is seen, the first byte of each
+  released block on another network. `chunks` = released blocks that arrived elsewhere, `to` = the networks that took
+  them, `ms` = the slowest of them. It closes when every block has arrived elsewhere, or after 5 s with what it has.
+  Nothing is recorded when nothing was in flight or no network was left.
+- **Record:**
+  - the download's state carries its latest `handover`;
+  - `NetworkActivityLog` adds it to that network's latest drop in `network-activity.json` if that drop is within
+    10 s of it (`attachHandover`). Several downloads' handovers from one drop become one: chunks added, networks joined,
+    the slower time. A network caught only by going quiet has no drop event, so its handover shows on the download
+    and the diagram but not in the dropouts log.
+- **Show:**
+  - the merge diagram (`Confluence`, `handover` prop): for 7 s after the drop, "{from} dropped: {n} chunks handed over
+    in {s} s, no pause." in accent ink, in place of the gain line, as one atomic `role="status"` message; narrow, "{from}
+    dropped. {n} chunks moved to {A} and {B} in {s} s, no pause.". Dashed paths run from the dropped lane to each lane
+    that took chunks, with three capsules moving along them; under Reduce Motion, a still dot where they land. On
+    Downloads and the Dashboard it shows the latest drop across downloads; in a download's details, that download's;
+  - the dropouts lines on Networks and the Dashboard end ". {n} chunks moved to {A} and {B} in {s} s, no pause";
+  - a download's "By network" row for the network that dropped reads "Dropped, its streams moved to the others", in
+    danger ink.
+- **Not in this change:** treating the system-merge helper's `down` link state as a drop (plan step 4, second half),
+  and a fast-check property over drop and return sequences. Both are follow-ups; the existing chaos and block-progress
+  suites cover writing every byte once.
+
+### Verification
+
+- Unit: `handover.test.ts` (100% of `shared/handover.ts`): the tracker (blocks counted once, the dropped network and
+  unknown blocks ignored, closing at 5 s, a clock reading before the drop), merging, how long it shows, the words, the
+  latest across downloads. `networkActivity.test.ts`: attaching to the right drop, two downloads as one, no drop near
+  it, reading it back from the file. `Confluence.test.tsx`, `inspector.test.tsx`, `NetworksScreen.test.tsx`,
+  `downloadGlyphs.test.tsx`: the note, the paths, Reduce Motion, the narrow sentence, expiry, the inspector row, the
+  dropouts line.
+- Pure engine logic (`e2e/scheduler.spec.ts`, `e2e/concurrency.spec.ts`): released blocks first, oldest first, passed
+  over unless waiting, kept from the network that dropped them; `absorb` shares, caps, spare work, a picked count,
+  and the next look carrying on from it.
+- e2e (`handover.spec.ts`, two networks, run 5 times over):
+  - an interface that goes away: a handover from it to the other network within 1 s, bytes every second from the drop
+    on, the diagram's note, the same handover on the finished download and with the drop in the log;
+  - a network that goes quiet without going away (the test server stops answering it): handed over within 4 s of
+    going quiet, `unreachable`, and nothing in the log;
+  - a network the user switches off: no handover.
+
+### Follow-up (2026-12-04, branch `handover-followups`): the helper's `down` state, and a drop/return property
+
+- **The system-merge helper's `down` link state is a drop for downloads.** While System merge is on, the helper probes
+  each link and reports `down` when one can't reach the internet. Once a second, and only while something is
+  downloading, the app asks the helper for its links (`status`, then `links`, 900 ms timeout each) and hands every
+  link that has newly turned `down` to the running HTTP downloads. Each download that has that network `on` marks it
+  `unreachable`, calls off its requests there, and reconciles at once, so its blocks are handed over as for a quiet
+  network. Only the change to `down` counts: a link that stays down is not handed over again, and one that comes back
+  and drops again is.
+  - Nothing is read while System merge is off, turning on, or not installed, and a failed read changes nothing; what
+    was known is forgotten then, so a link found down afterwards counts as new.
+  - It is not logged as a drop: the interface is still there, as with a network that goes quiet.
+  - Torrent, Usenet and stream downloads keep their own failover; only HTTP downloads have `linkDown`.
+  - Considered: pushing link changes from the helper. Rejected for now: it needs a new protocol method on both sides,
+    and a one-second poll while downloading costs two local socket calls.
+- **A fast-check property over drop and return sequences** (`e2e/scheduler.spec.ts`, 1000 runs): three networks, with
+  drops, returns, asks, finishes and failed requests in random order. Released blocks go first, oldest first, and are
+  kept from the network that dropped them unless no other network is up; every block is finished at the end. Breaking
+  either rule in `scheduler.ts` fails it (checked by hand).
+- Verification: `handover.test.ts` (`linksNewlyDown`, `HelperLinkWatch`: once per change, not while idle, forgotten
+  while merging is off, a failed or pending read; `shared/handover.ts` 100% of lines); `daemonApi.spec.ts`
+  (`readLinkStates` on, off, refused, without a helper); `handover.spec.ts` new e2e test with the fake helper: a
+  link reported `down` mid-download is handed over within 2.5 s, marked `unreachable`, and not logged as a drop.
+  Removing the manager's call to `linkDown` fails it.
+
+## ADR-0084: Reports: 7 days, 30 days and 12 weeks on the Dashboard, a CSV export, and a Monday summary
+
+**Status:** Owner, 2026-12-03: approved Phase 3 of `docs/plans/2026-11-new-features-plan.md` (feature 8) and its
+recommendations.
+
+### Context
+
+- ADR-0082 records, in `mergelane.db`, each local day's bytes per network, the seconds with traffic, the time merging
+  saved (worked out minute by minute, plan D11) and the fastest merged speed, and `usage:report` reads it back. Nothing
+  showed it.
+- The approved prototype (`design-system/mergelane/redesign/prototype-features.html`, `ReportsSection` and
+  `ReportChart`) puts Reports on the Dashboard, before "Mergelane on this Mac", with every range open (plan conflict 1).
+
+### Decision
+
+- **What a report says** (`shared/reports.ts`, pure): for a range ending today, a bar per day (7 and 30 days) or per
+  week starting on Monday (12 weeks: this week and the 11 before it), each split by network; days with nothing are
+  bars of nothing, so the chart keeps the range's shape. Totals: time saved, downloaded, the busiest **day** (in the
+  12-week range too, where the prototype showed the busiest bar: a week is not a day), the fastest merged speed held,
+  each network's share. A network keeps the name and kind its latest row has, so one that is gone still shows. Days
+  are local dates, and day arithmetic goes through local noon, so a 23- or 25-hour day is still one day.
+- **Network colours:** a network no longer connected would get the fallback colour, so two gone networks looked
+  alike. `useNetworkVisuals` now takes extra networks (Reports passes every network in its 12 weeks), so each gets a
+  colour of its own among the rest, and keeps it whichever range shows.
+- **Chart:** stacked bars in network colours, the largest network at the bottom, a byte scale of 1, 2 or 5 of a unit in
+  at most three steps. Pointing at a bar, or focusing the chart and using the arrow keys, shows each network, the total
+  and the time saved; Escape puts it away; what the keys reach is also read out through a polite live region. Under
+  Reduce Motion the dimming of the other bars doesn't fade.
+- **CSV export:** the window builds the CSV (`reportCsv`) with the names the user gave networks; `usage:save-csv`
+  (`main/reportExport.ts`) checks it starts with the header and is under 4 MB, asks where to save it
+  (`dialog.showSaveDialog`, starting in Downloads as `mergelane-report.csv`), and writes it. Columns
+  `date,network,interface,bytes,saved_seconds`: a row per day and network, the most first, the day's time saved on its
+  first row; CRLF line ends (RFC 4180). A name starting `=`, `+`, `-` or `@` is written with a leading `'`, so a
+  spreadsheet never runs it as a formula. Tests set `MERGELANE_E2E_REPORT_CSV` and never see the dialog.
+- **Monday summary** (`main/weeklyReport.ts`, settings `weeklyReport`, `weeklyReportSent`): off until turned on. Checked
+  at launch and once a minute: from Monday 09:00 local, if this week's has not been sent, the week before is summed and
+  a notification says "Last week: {total} downloaded" and "{network} {share}%, … Merging saved you {time}." (one
+  network: "All of it over {network}."; no time saved: no second sentence). A week with nothing downloaded sends
+  nothing. A Monday the app wasn't running is caught at the next launch that week. The week is marked sent before the
+  notification shows, so a crash loses one rather than sending two. Turned on after this Monday's 09:00, the first
+  summary is next Monday's rather than one at once about a week the user never asked about. Clicking it opens the
+  Dashboard (`ShowPlace` `dashboard`). Tests set the clock with `MERGELANE_E2E_REPORT_NOW` and read the notification
+  through `testRecord`.
+- **A finished download's details** show "Saved by merging" {time} in place of the network count, once it is over
+  30 s: worked out as `downloads.saved_ms` is (its active time against the network that carried the most,
+  ADR-0082). The By network list below still names every network. The prototype swapped out Received, which the
+  finished view doesn't have.
+- **Not in this change:** clearing reports (plan D12: "Clear history" leaves them; no row for it in the prototype).
+
+### Verification
+
+- Unit: `reports.test.ts` (100% of statements of `shared/reports.ts`), in Europe/London so both daylight saving changes
+  fall inside the ranges: days and weeks, the three ranges, totals, busiest, shares, names, the CSV (quoting and
+  formulas), the Monday rule, the summary's words, the scale. `ReportsSection.test.tsx` (99%): the stats, the ranges,
+  the arrow keys, Escape, pointing, nothing yet, a failed read, the export (done, cancelled, failed), the switch, a
+  colour per gone network. `inspector.test.tsx`: the 30 s threshold. `useTrayStatus.test.tsx`: the Dashboard place.
+- e2e (`reports.spec.ts`): a download with two networks shows in Reports with its total and each network's share, a
+  bar reads out with the keys, 12 weeks shows 12 bars, and Export CSV writes the rows to a test folder; the Monday
+  summary turned on on a Thursday is not sent that week, is sent at a Tuesday launch the week after with last week's
+  seeded usage in it, and is not sent again that week.
+
+
+## ADR-0085: The promotional video is made with Remotion, in its own folder
 
 **Status:** accepted by the owner, 2026-11-14 (plan approved in chat: text-led cut with no voice, an original
 score generated in code, video shown in general terms with no third-party logos, and the GitHub repository as the

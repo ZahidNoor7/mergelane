@@ -1,7 +1,14 @@
 import type { AppUsage } from './appUsage'
 import type { BrowserId, BrowsersReport, ExtensionSaved } from './browsers'
+import type { TrafficRate } from './interfaceCounters'
+import type { MenuBarCommand, MenuBarPanelData } from './menuBarPanel'
 import type { TrayStatus } from './trayFlyout'
 import type { NetworkActivity } from './networkActivity'
+import type { RecoveryNote } from './recovery'
+import type { QueueEnd } from './queueEnd'
+import type { HistoryEntry } from './history'
+import type { DuplicateMatch, DuplicateQuery } from './duplicates'
+import type { UsageReport } from './usage'
 import type { SpeedTestLive, SpeedTestRequest, SpeedTestRun } from './speedTest'
 import type { UpdateChannel } from './releases'
 import type {
@@ -25,6 +32,7 @@ import type {
 /** The request/response half of the IPC surface (every IpcChannels entry except the
  * main->renderer push events, downloadUpdated, networksChanged, magnetCheckStatus, historyChanged,
  * linkReceived, updateStateChanged, showUpdates, networkActivityChanged, saveDiagnosticsRequested, showPlace,
+ * queueEndChanged,
  * trayStatusChanged, speedTestLiveChanged and speedTestFinished) — one source of truth for
  * both mergelaneApi (preload) and registerIpcHandlers (main), so a signature drift between the two
  * is a compile error instead of a runtime one. */
@@ -50,6 +58,19 @@ export interface IpcContract {
   listDownloads: { args: []; result: DownloadUpdate[] }
   /** Finished downloads, newest first. One is forgotten with removeDownload. */
   listHistory: { args: []; result: FinishedDownload[] }
+  /** History (ADR-0080): every download started, but the unfinished ones still in the list. */
+  historyEntries: { args: []; result: HistoryEntry[] }
+  /** Before a download starts: one already had (ADR-0081), as Settings › Downloads asks. */
+  findDuplicate: { args: [query: DuplicateQuery]; result: DuplicateMatch | null }
+  usageReport: { args: [from: string]; result: UsageReport }
+  /** Reports' Export CSV: asks where, then saves it (ADR-0084). Null when the user cancels. */
+  saveReportCsv: { args: [csv: string]; result: { fileName: string } | null }
+  /** An entry's whole link, opened from the keychain; null for one History no longer has. */
+  historyLink: { args: [id: string]; result: string | null }
+  /** Shows an entry's file in its folder; false when it isn't there. */
+  revealHistoryEntry: { args: [id: string]; result: boolean }
+  /** Forgets every download no longer in the list; how many it forgot. */
+  forgetHistory: { args: []; result: number }
   /** Forgets every finished download; their files stay. */
   clearHistory: { args: []; result: void }
   /** Bytes each network has received and sent in its selected calendar period, by id (see NetworkPreference.dataLimit). */
@@ -82,6 +103,14 @@ export interface IpcContract {
   resumeDownload: { args: [id: string]; result: void }
   /** A fresh link to the same file, for a download whose link stopped working; it resumes. */
   relinkDownload: { args: [id: string, url: string]; result: void }
+  /** After a crash: what the Downloads screen says about it; null after a clean quit, or once
+   * dismissed (shared/recovery.ts). */
+  recovery: { args: []; result: RecoveryNote | null }
+  dismissRecovery: { args: []; result: void }
+  /** The countdown to sleep or shut down once the queue finished (ADR-0079); null when none. */
+  queueEnd: { args: []; result: QueueEnd | null }
+  cancelQueueEnd: { args: []; result: void }
+  endQueueNow: { args: []; result: void }
   setDownloadNetwork: { args: [id: string, networkId: string, enabled: boolean]; result: void }
   cancelDownload: { args: [id: string]; result: void }
   /** Removes a download, cancelling one under way. A finished one's file stays, unless
@@ -149,6 +178,17 @@ export interface IpcContract {
   resizeTrayFlyout: { args: [height: number]; result: void }
   /** Hides the flyout (Esc, or after one of its buttons). */
   closeTrayFlyout: { args: []; result: void }
+  /** Each network's speed from every app, by its id, for the Dashboard's total (ADR-0070); null where the
+   * counters can't be read (Windows, for now). */
+  networkTraffic: { args: []; result: Record<string, TrafficRate> | null }
+  /** What the macOS menu bar's menu shows besides its own data (shared/menuBarPanel.ts, ADR-0067). */
+  menuBarPanel: { args: []; result: MenuBarPanelData }
+  /** One of the menu bar menu's commands; the menu closes first. */
+  menuBarChoose: { args: [command: MenuBarCommand]; result: void }
+  /** The menu bar menu's content is this tall: main sizes and places its window to fit. */
+  resizeMenuBarPanel: { args: [height: number]; result: void }
+  /** Hides the menu bar menu (Esc). */
+  closeMenuBarPanel: { args: []; result: void }
   /** Starts a speed test and says its id (ADR-0064); throws while one is running. Its progress
    * comes as speedTestLiveChanged, and its end as speedTestFinished. */
   speedTestStart: { args: [request: SpeedTestRequest]; result: string }

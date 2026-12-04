@@ -21,6 +21,8 @@ vi.mock('../components/speedTest/SpeedTestView', () => ({
 }))
 
 const MB = 1024 * 1024
+/** A megabyte a second, as speeds count it (1,000s; ADR-0071). Sizes keep MB. */
+const MBPS = 1_000_000
 const NOW = new Date(2026, 10, 11, 15).getTime()
 
 const iface = (
@@ -53,9 +55,13 @@ const running = {
   kind: 'torrent',
   streams: [],
   peers: [],
-  speedHistory: { en0: [MB, 2 * MB] },
+  speedHistory: { en0: [MBPS, 2 * MBPS] },
   networks: [
-    network('en0', { speedBytesPerSec: 2 * MB, transfer: 'torrent', uploadSpeedBytesPerSec: MB }),
+    network('en0', {
+      speedBytesPerSec: 2 * MBPS,
+      transfer: 'torrent',
+      uploadSpeedBytesPerSec: MBPS
+    }),
     // Gone from the Mac: it dropped.
     network('en9', { kind: 'ethernet', label: 'Dock' })
   ]
@@ -93,7 +99,7 @@ beforeEach(() => {
     ],
     downloads: { d: running },
     networkPreferences: {
-      en7: { dataLimit: 5 * MB, speedLimit: 2 * MB },
+      en7: { dataLimit: 5 * MB, speedLimit: 2 * MBPS },
       en5: { off: true }
     },
     networkEvents: []
@@ -225,6 +231,27 @@ describe('NetworksScreen', () => {
       'iPhone en7 came back after 30s5 min ago',
       'iPhone en7 dropped2 h ago'
     ])
+  })
+
+  it('a drop whose chunks the other networks took over mid-download says how many and how fast', () => {
+    useAppStore.setState({
+      networkEvents: [
+        {
+          id: 'en5',
+          osName: 'Ethernet',
+          kind: 'ethernet',
+          change: 'dropped',
+          at: NOW - 10_000,
+          left: 1,
+          handover: { from: 'en5', to: ['en0', 'en9'], chunks: 4, ms: 380, at: NOW - 10_000 }
+        }
+      ]
+    })
+    show()
+    const [item] = within(screen.getByRole('log')).getAllByRole('listitem')
+    expect(item.textContent).toBe(
+      'Ethernet en5 dropped. 4 chunks moved to Wi-Fi and Dock in 0.4 s, no pausejust now'
+    )
   })
 
   it('a dropout from before a restart: back while Mergelane was closed, days ago', () => {

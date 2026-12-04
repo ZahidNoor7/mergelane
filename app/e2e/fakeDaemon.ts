@@ -5,7 +5,8 @@ import {
   isSetAutoResumeParams,
   isSetStickySitesParams,
   PROTOCOL_VERSION,
-  type ErrorCode
+  type ErrorCode,
+  type LinkInfo
 } from '../../shared/daemon-api'
 
 /** One entry of the fake's `events` answer (shared/daemon-api.ts). */
@@ -15,6 +16,19 @@ export interface FakeLinkEvent {
   from: 'up' | 'unknown' | 'down' | 'gone'
   to: 'up' | 'unknown' | 'down' | 'gone'
   reason: 'found' | 'lost' | 'returned' | 'address' | 'probe-ok' | 'probe-failed'
+}
+
+/** One link of the fake's `stats` answer (shared/daemon-api.ts LinkStats). */
+export interface FakeLinkStats {
+  name: string
+  rxBps: number
+  txBps: number
+  linkRxBps: number
+  linkTxBps: number
+  activeFlows: number
+  totalFlows: number
+  weight: number
+  failed: number
 }
 
 /** A stand-in for mergelane-daemon's control socket: protocol v1, with switchable answers. */
@@ -47,6 +61,10 @@ export interface FakeDaemon {
   silent?: boolean
   /** A speed limit `links` reports on feth20, in Mbit/s (none unless set). */
   limitMbps?: number
+  /** What `stats` reports for each link, instead of its one busy feth10. */
+  traffic?: FakeLinkStats[]
+  /** What `links` reports, instead of feth10 up and feth20 down. */
+  links?: LinkInfo[]
   close: () => Promise<void>
 }
 
@@ -150,7 +168,7 @@ export async function startFakeDaemon(): Promise<FakeDaemon> {
             break
           case 'links':
             line = ok({
-              links: [
+              links: fake.links ?? [
                 { name: 'feth10', index: 12, ipv4: '10.77.1.2', up: true, state: 'up' },
                 {
                   name: 'feth20',
@@ -166,7 +184,7 @@ export async function startFakeDaemon(): Promise<FakeDaemon> {
           case 'stats':
             line = ok({
               at: new Date().toISOString(),
-              links: [
+              links: fake.traffic ?? [
                 {
                   name: 'feth10',
                   rxBps: 2_500_000,

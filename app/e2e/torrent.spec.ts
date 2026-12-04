@@ -1,7 +1,15 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Torrent, Wire } from 'webtorrent'
 import { expect, LAN_ADDRESS, test, treeSha } from './fixtures'
 import { seededBytes, sha256 } from './origin'
 import { named, Swarm } from './torrentSwarm'
+
+/** The bytes a download's last save holds, from its manifest. */
+async function savedBytes(userData: string, id: string): Promise<number> {
+  const manifest = await readFile(join(userData, 'downloads', id, 'manifest.json'), 'utf-8')
+  return (JSON.parse(manifest) as { state: { bytesDownloaded: number } }).state.bytesDownloaded
+}
 
 // Downloading torrents: every byte right, every peer on a network, and the networks' controls,
 // pause and relaunch working as they do for HTTP. The swarm is local (see torrentSwarm.ts); the
@@ -47,8 +55,9 @@ test.describe('torrent downloads @smoke', () => {
     expect(done.fileName).toBe('Album')
   })
 
-  test('pause, quit, relaunch and resume: the pieces already done aren’t fetched again', async ({
-    mergelane
+  test('quit, relaunch, and it carries on: the pieces already done aren’t fetched again', async ({
+    mergelane,
+    dirs
   }) => {
     const data = seededBytes(6 * MB, 31)
     const file = named(data, 'big.iso')
@@ -60,17 +69,15 @@ test.describe('torrent downloads @smoke', () => {
 
     const id = await mergelane.start(await swarm.torrentFileOnDisk(torrent), sha256(data))
     await mergelane.waitUntil((state) => state.bytesDownloaded >= 2 * MB, 30_000)
-    await mergelane.relaunch()
-    const paused = await mergelane.waitForTorrentStatus('paused')
-    expect(paused.bytesDownloaded).toBeGreaterThanOrEqual(2 * MB)
-
+    await mergelane.quit()
+    // What the quit saved, read before the relaunch carries it on by itself (plan D6).
+    const saved = await savedBytes(dirs.userData, id)
+    expect(saved).toBeGreaterThanOrEqual(2 * MB)
     const sentBefore = swarm.uploaded()
-    await mergelane.api.resumeDownload(id)
+    await mergelane.launch()
     await mergelane.waitForTorrentStatus('completed', 60_000)
     // What was missing, plus at most a few pieces each peer had half-sent when it stopped.
-    expect(swarm.uploaded() - sentBefore).toBeLessThanOrEqual(
-      data.length - paused.bytesDownloaded + 6 * PIECE
-    )
+    expect(swarm.uploaded() - sentBefore).toBeLessThanOrEqual(data.length - saved + 6 * PIECE)
   })
 })
 
@@ -98,6 +105,47 @@ test.describe('choosing files @smoke', () => {
     expect(done.pieces.filter((piece) => piece.status === 'skipped').length).toBeGreaterThan(0)
   })
 
+  test('New download lists the files; Videos only, then Download, fetches just the videos', async ({
+    mergelane,
+    dirs
+  }) => {
+    const files = [
+      named(seededBytes(300 * KB + 5, 101), 'one.mkv'),
+      named(seededBytes(200 * KB + 9, 102), 'two.mp4'),
+      named(seededBytes(40 * KB + 1, 103), 'notes.txt')
+    ]
+    const torrent = await swarm.seed(files, { folder: 'Pack', pieceLength: PIECE })
+    const path = await swarm.torrentFileOnDisk(torrent)
+    // Opened from the file manager, as macOS hands a .torrent over.
+    await mergelane.evaluateMain(
+      ({ app }, value) => app.emit('open-file', { preventDefault: () => undefined }, value),
+      path
+    )
+    const page = mergelane.page
+    const list = page.getByRole('group', { name: 'Files' })
+    await expect(list).toBeVisible({ timeout: 15_000 })
+    await expect(list).toContainText('3 of 3 files')
+    await list.getByRole('button', { name: 'Videos only' }).click()
+    await expect(list).toContainText('2 of 3 files')
+    await expect(list.getByRole('checkbox', { name: 'notes.txt' })).toHaveAttribute(
+      'aria-checked',
+      'false'
+    )
+    // Saved where the test looks, as the folder picker would choose it.
+    await mergelane.evaluateMain(({ dialog }, dest) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dest] })) as never
+    }, dirs.dest)
+    await page
+      .getByText('Save to', { exact: true })
+      .locator('..')
+      .getByRole('button', { name: 'Change' })
+      .click()
+    await mergelane.expectNextDownload(shaOf([files[0], files[1]]))
+    await page.getByRole('button', { name: 'Download', exact: true }).click()
+    const done = await mergelane.waitForTorrentStatus('completed', 30_000)
+    expect(done.skippedBytes).toBeGreaterThan(0)
+  })
+
   test('the choice is kept through a quit, a relaunch and a resume', async ({ mergelane }) => {
     const files = album(1500 * KB, 71)
     let torrent = await swarm.seed(files, {
@@ -123,9 +171,10 @@ test.describe('choosing files @smoke', () => {
     await mergelane.waitUntil((state) => state.bytesDownloaded >= 1 * MB, 30_000)
     const before = await mergelane.currentTorrent()
     await mergelane.relaunch()
-    const paused = await mergelane.waitForTorrentStatus('paused')
-    expect(paused.skippedBytes).toBe(before!.skippedBytes)
-    await mergelane.api.resumeDownload(id)
+    // It carries on by itself after the quit (plan D6), with the same files chosen.
+    const restored = await mergelane.currentTorrent()
+    expect(restored?.id).toBe(id)
+    expect(restored?.skippedBytes).toBe(before!.skippedBytes)
     await mergelane.waitForTorrentStatus('completed', 60_000)
   })
 

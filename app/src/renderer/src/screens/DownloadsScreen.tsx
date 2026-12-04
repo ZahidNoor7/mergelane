@@ -14,6 +14,7 @@ import { useDownloadActions, useDownloadActionsState } from '../components/downl
 import { ACTION_META, toolbarLabel } from '../components/downloadActionMeta'
 import { LimitsDialog } from '../components/LimitsDialog'
 import { MoreActionsMenu } from '../components/MoreActionsMenu'
+import { RecoveredBanner } from '../components/RecoveredBanner'
 import { networkStatusText } from '../components/networkStatus'
 import { ScheduleIndicator } from '../components/ScheduleIndicator'
 import { SpeedText } from '../components/SpeedText'
@@ -135,7 +136,7 @@ export function DownloadsScreen({
   const tokens = useMemo(() => searchTokens(searchQuery), [searchQuery])
   const isSearching = tokens.length > 0
   const [now, setNow] = useState(() => Date.now())
-  const { lanes, active, progress } = useMergeLanes()
+  const { lanes, active, progress, handover } = useMergeLanes()
 
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 30_000)
@@ -365,11 +366,14 @@ export function DownloadsScreen({
           <EmptyState />
         ) : (
           <div className="flex flex-col gap-4 px-3 pt-4 pb-6">
+            <RecoveredBanner />
             <div className="px-1.5">
               <Confluence
                 lanes={lanes.length > 0 ? lanes : PLACEHOLDER_LANES}
                 idle={active.running.length === 0 || lanes.length === 0}
                 total={active.totalSpeed}
+                handover={handover}
+                label="Download speed"
                 caption={progress}
               />
             </div>
@@ -569,7 +573,7 @@ function EmptyState(): React.JSX.Element {
             : PLACEHOLDER_LANES
         }
         idle
-        label="Merged speed"
+        label="Download speed"
       />
       {noNetworks ? (
         <div className="flex max-w-[46ch] flex-col items-start gap-2">

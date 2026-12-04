@@ -110,6 +110,7 @@ export const COVERED = [
   'src/renderer/src/components/DashboardToday.tsx',
   // M3.1 pull request 6b: Mergelane on this Mac.
   'src/renderer/src/components/UsagePanel.tsx',
+  'src/renderer/src/components/ReportsSection.tsx',
   'src/shared/appUsage.ts',
   // M3.1 pull request 7: Liquid Glass.
   'src/renderer/src/hooks/useGlassAttributes.ts',
@@ -134,13 +135,56 @@ export const COVERED = [
   // ADR-0063: the browser extension's ad blocking (uBO Lite) and the settings it shares storage with.
   'extension/src/adblock.ts',
   'extension/src/settings.ts',
+  // The extension's settings page, redrawn as the app's Settings (options.html).
+  'extension/src/options.ts',
   // ADR-0064: the speed test's numbers and its saved history, and its view in Networks.
   'src/shared/speedTest.ts',
   'src/renderer/src/utils/speedTest.ts',
   'src/renderer/src/hooks/useSpeedTest.ts',
   ...['SpeedGauge', 'SpeedTestView', 'SpeedTestResults', 'SpeedTestHistory'].map(
     (name) => `src/renderer/src/components/speedTest/${name}.tsx`
-  )
+  ),
+  // ADR-0067: the menu under the macOS menu bar icon.
+  'src/shared/menuBarPanel.ts',
+  'src/renderer/src/components/MenuBarPanel.tsx',
+  'src/renderer/src/hooks/useMenuBarData.ts',
+  // ADR-0070: the Dashboard's total speed, all apps, and the glass lens.
+  'src/shared/interfaceCounters.ts',
+  'src/renderer/src/components/GlassLens.tsx',
+  'src/renderer/src/hooks/useNetworkTraffic.ts',
+  // Electron 45: secrets sealed with safeStorage's asynchronous calls.
+  'src/shared/sealing.ts',
+  // Crash-safe resume (docs/plans/2026-11-new-features-plan.md, feature 5): the save order, the
+  // crash rules, the recovery note and the Settings row.
+  'src/shared/journal.ts',
+  'src/shared/recovery.ts',
+  'src/renderer/src/components/RecoveredBanner.tsx',
+  'src/renderer/src/components/SafetySettings.tsx',
+  // Expired-link recovery (feature 6): the rules, the fresh-link panel and its note.
+  'src/shared/linkExpiry.ts',
+  'src/renderer/src/components/inspector/FreshLink.tsx',
+  'src/renderer/src/utils/format.ts',
+  // Sleep and the end of the queue (feature 7): the rules, the commands, the notice and the rows.
+  'src/shared/queueEnd.ts',
+  'src/shared/powerCommand.ts',
+  'src/renderer/src/components/QueueEnd.tsx',
+  // Choosing a torrent's files (feature 9): its folders, and the list.
+  'src/shared/torrentTree.ts',
+  'src/renderer/src/components/TorrentFiles.tsx',
+  // Download history (Phase 2, ADR-0080): what is shown and kept, the place and its settings.
+  'src/shared/history.ts',
+  'src/renderer/src/screens/HistoryScreen.tsx',
+  'src/renderer/src/components/HistorySettings.tsx',
+  // Duplicates (ADR-0081): a site's published SHA-256, the match rules, the notice and its lookup.
+  'src/shared/digests.ts',
+  'src/shared/duplicates.ts',
+  'src/renderer/src/components/DuplicateNotice.tsx',
+  'src/renderer/src/hooks/useDuplicate.ts',
+  // Daily usage (ADR-0082): bytes per day and network, and the time merging saved.
+  'src/shared/usage.ts',
+  'src/shared/reports.ts',
+  // Hot-swap handover (ADR-0083): what a dropped network's blocks took to move.
+  'src/shared/handover.ts'
 ]
 
 export default defineConfig({

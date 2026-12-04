@@ -1,3 +1,4 @@
+import type { Handover } from '../../shared/handover'
 import type {
   DownloadNetwork,
   DownloadState,
@@ -19,6 +20,7 @@ import type {
 import type { NetworkMonitor } from '../network/interfaces'
 import type { Limits } from '../network/limits'
 import type { DownloadFile } from './downloadFile'
+import type { FileVersion } from './fileVersion'
 import type { NzbDestination } from './nzb/nzbDestination'
 import type { StreamDestination } from './stream/streamDestination'
 import type { TorrentDestination } from './torrent/torrentDestination'
@@ -45,8 +47,14 @@ export interface Transfer {
   /** Gets connections going again now, rather than when their backoff runs out: what held them
    * back has changed. The ones `reconnect` picks also drop their sockets. */
   wake(pick: (networkId: string) => boolean, reconnect: (networkId: string) => boolean): void
+  /** The system-merge helper found `networkId` down (ADR-0083, follow-up): a transfer that hands a
+   * dropped network's work over marks it so and calls its requests off. Whether it changed. */
+  linkDown?(networkId: string): boolean
   /** The computer woke from sleep: every judgement made by the clock starts over. */
   systemResumed(now: number): void
+  /** A fresh link to the same file, its bytes compared already: its labels are this download's
+   * version too (ADR-0078). Only HTTP downloads have one. */
+  acceptVersion?(version: FileVersion): void
 }
 
 /** The parts of a download a transfer works on. The manager owns them; this is the same object. */
@@ -110,9 +118,15 @@ export interface TransferHost {
   /** The manager's reconcile: networks first, then the transfer's own. */
   reconcile(): void
   failDownload(message: string, discard?: boolean): void
+  /** The link stopped working (shared/linkExpiry.ts): the download waits for a fresh one. A host
+   * without it fails the download instead. */
+  expireLink?(message: string): void
   failNetwork(network: DownloadNetwork, message: string): void
   scheduleUpdate(): void
   getProxyForInterface?(networkId: string): ProxyConfig | undefined
+  /** A network dropped mid-download and the others took its blocks over: what that took
+   * (shared/handover.ts, ADR-0083). */
+  handedOver?(handover: Handover): void
 }
 
 /** A torrent's host also says where uploads go (ADR-0041). */

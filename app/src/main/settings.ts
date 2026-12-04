@@ -16,6 +16,9 @@ import { sanitizeCaptureRules } from '../shared/captureRules'
 import { parseVersion } from '../shared/releases'
 import { sanitizeRole } from '../shared/networkRoles'
 import { sanitizeRouting } from '../shared/routing'
+import { isAfterQueue } from '../shared/queueEnd'
+import { isHistoryKeep } from '../shared/history'
+import { isDuplicateCheck } from '../shared/duplicates'
 import { speedTestServer } from '../shared/speedTest'
 import { isThemeId, validThemeSource } from '../shared/themes'
 import { DEFAULT_DOWNLOAD_SCHEDULE, validSchedule } from '../shared/downloadSchedule'
@@ -149,8 +152,29 @@ function sanitizeSettings(parsed: unknown): AppSettings {
   const routing = sanitizeRouting(parsed.routing)
   if (routing) settings.routing = routing
   if (parsed.menuBarSpeed === false) settings.menuBarSpeed = false
+  if (parsed.menuBarSpeedText === 'on' || parsed.menuBarSpeedText === 'off') {
+    settings.menuBarSpeedText = parsed.menuBarSpeedText
+  }
   if (parsed.notifyWhenDone === false) settings.notifyWhenDone = false
   if (parsed.offerCopiedLinks === true) settings.offerCopiedLinks = true
+  if (parsed.catchFreshLinks === false) settings.catchFreshLinks = false
+  if (parsed.keepAwake === false) settings.keepAwake = false
+  if (parsed.weeklyReport === true) settings.weeklyReport = true
+  if (
+    typeof parsed.weeklyReportSent === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(parsed.weeklyReportSent)
+  ) {
+    settings.weeklyReportSent = parsed.weeklyReportSent
+  }
+  if (isAfterQueue(parsed.afterQueue) && parsed.afterQueue !== 'nothing') {
+    settings.afterQueue = parsed.afterQueue
+  }
+  if (isHistoryKeep(parsed.historyKeep) && parsed.historyKeep !== 'forever') {
+    settings.historyKeep = parsed.historyKeep
+  }
+  if (isDuplicateCheck(parsed.duplicateCheck) && parsed.duplicateCheck !== 'both') {
+    settings.duplicateCheck = parsed.duplicateCheck
+  }
   if (parsed.updateAutoCheck === false) settings.updateAutoCheck = false
   if (parsed.updateChannel === 'beta') settings.updateChannel = 'beta'
   if (parsed.updateBackgroundDownload === true) settings.updateBackgroundDownload = true
@@ -182,7 +206,7 @@ function sanitizeSettings(parsed: unknown): AppSettings {
     settings.glassLook = parsed.glassLook
   }
   if (parsed.solidGlass === true) settings.solidGlass = true
-  if (parsed.speedUnit === 'bytes' || parsed.speedUnit === 'bits') {
+  if (parsed.speedUnit === 'kb' || parsed.speedUnit === 'bytes' || parsed.speedUnit === 'bits') {
     settings.speedUnit = parsed.speedUnit
   }
   if (parsed.browserExtensionUsed === true) settings.browserExtensionUsed = true

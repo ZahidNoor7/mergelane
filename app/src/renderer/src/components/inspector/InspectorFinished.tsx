@@ -1,4 +1,6 @@
+import { formatSavedTime } from '@shared/reports'
 import type { DownloadState, FinishedDownload, NzbFileState } from '@shared/types'
+import { savedByMerging } from '@shared/usage'
 import { AlertTriangle, Info } from 'lucide-react'
 import { cn } from 'cn'
 import { useFormatSpeed } from '../../hooks/useFormatSpeed'
@@ -7,6 +9,9 @@ import { describeFileCount, formatBytes, formatDuration, wantedBytes } from '../
 import { FinishedNetworks } from '../DownloadNetworks'
 import { ThroughputChart } from '../ThroughputChart'
 import { SectionTitle, Stat } from './parts'
+
+/** A finished download shows the time merging saved, in place of its network count, past this. */
+const SAVED_SHOWN_MS = 30_000
 
 /** What's left to do with an NZB download, which Mergelane leaves to the user's tools: a repair
  * where articles were missing, unpacking where it's an archive. Null when it's ready as it is. */
@@ -54,6 +59,11 @@ export function InspectorFinished({
   )
   const average = elapsedSeconds > 0 ? finalSize / elapsedSeconds : 0
   const carried = download.networks.filter((network) => network.bytesDownloaded > 0)
+  // Against the network that carried the most, as Reports counts it (ADR-0082, ADR-0084).
+  const savedMs = savedByMerging(
+    elapsedSeconds * 1000,
+    carried.map((network) => network.bytesDownloaded)
+  )
   const totalRetries = download.networks.reduce((sum, network) => sum + network.retries, 0)
   const isTorrent = download.kind === 'torrent'
   // A torrent's units are its pieces (those its chosen files needed); "chunks" are byte ranges.
@@ -104,7 +114,12 @@ export function InspectorFinished({
             ? '—'
             : formatSpeed(download.peakSpeedBytesPerSec)}
         </Stat>
-        <Stat label="Networks">{carried.length}</Stat>
+        {/* Worth saying once it is more than a moment; By network below lists every network. */}
+        {savedMs > SAVED_SHOWN_MS ? (
+          <Stat label="Saved by merging">{formatSavedTime(savedMs)}</Stat>
+        ) : (
+          <Stat label="Networks">{carried.length}</Stat>
+        )}
         {/* The most it ran at once: streams that didn't make it faster were closed along the way. */}
         <Stat label={isTorrent ? 'Peers' : download.kind === 'nzb' ? 'Connections' : 'Streams'}>
           {isTorrent ? download.peakPeers : download.peakStreams}

@@ -1,6 +1,11 @@
 import type { LinkEvent } from '../../../shared/daemon-api'
+import type { AfterQueue } from './queueEnd'
+import type { HistoryKeep } from './history'
+import type { DuplicateCheck } from './duplicates'
+import type { Handover } from './handover'
 import type { BrowserContact, BrowserId, ExtensionKind } from './browsers'
 import type { CaptureRules } from './captureRules'
+import type { MenuBarSpeedText } from './menuBarPanel'
 import type { Release, UpdateChannel } from './releases'
 import type { ThemeId } from './themes'
 
@@ -44,6 +49,9 @@ interface ProbeResultBase {
 
 export interface HttpProbeResult extends ProbeResultBase {
   kind: 'http'
+  /** The SHA-256 the server publishes for the whole file, as lowercase hex (shared/digests.ts,
+   * ADR-0081). */
+  publishedSha256?: string
 }
 
 export interface TorrentProbeResult extends ProbeResultBase {
@@ -358,6 +366,12 @@ interface DownloadStateBase {
   /** The best combined speed held for a few seconds, so it only ever rises; unset until it has
    * run that long. A download done sooner gets the best speed it showed. */
   peakSpeedBytesPerSec?: number
+  /** When its progress was last saved to disk, in ms since the epoch: chunk data and chunk map
+   * together (shared/journal.ts). Unset until the first save of this launch. */
+  savedAt?: number
+  /** What needs the user, beyond the error: its link stopped working (shared/linkExpiry.ts,
+   * ADR-0078). Cleared when it runs again. */
+  problem?: { kind: 'link-expired'; at: number }
   /** The update this state is as of (see DownloadUpdate). */
   seq?: number
 }
@@ -372,7 +386,16 @@ export interface HttpDownloadState extends DownloadStateBase {
   blockSizeBytes: number
   /** The disk can't keep up: most streams are waiting for their writes (see concurrency.ts). */
   diskLimited?: boolean
+  /** The last time a network dropped mid-download and the others took its blocks over
+   * (shared/handover.ts, ADR-0083). */
+  handover?: Handover
   fromBrowser?: string
+  /** The page the browser was on when it handed the download over: where a fresh link is got
+   * again (ADR-0078). */
+  pageUrl?: string
+  /** Its link was replaced with a fresh one to the same file, which it carried on from at
+   * `fromBytes` (ADR-0078). */
+  relinked?: { at: number; fromBytes: number }
 }
 
 export interface TorrentDownloadState extends DownloadStateBase {
@@ -677,13 +700,34 @@ export interface AppSettings {
   extensionCopies?: Array<{ kind: ExtensionKind; path: string }>
   /** Networks › Which network carries what. Missing: every network, with fallback. */
   routing?: DownloadRouting
-  /** Only ever saved as false: the menu bar shows the merged speed unless turned off (ADR-0037). */
+  /** Only ever saved as false: Mergelane is in the menu bar, with its menu, unless turned off (ADR-0037).
+   * The name is older than the menu (ADR-0067). */
   menuBarSpeed?: boolean
+  /** The speed beside the menu bar icon: 'on' or 'off' when chosen; missing, automatic (ADR-0069). */
+  menuBarSpeedText?: 'on' | 'off'
   /** Only ever saved as false: a finished download posts a notification unless turned off. */
   notifyWhenDone?: boolean
   /** Only ever saved as true: a link copied elsewhere is offered when the user switches to
    * Mergelane, which reads the clipboard to see it, only once turned on (ADR-0043). */
   offerCopiedLinks?: boolean
+  /** Only ever saved as false: a download the browser hands over again, whose link had stopped
+   * working, carries on from its fresh link unless turned off (ADR-0078). */
+  catchFreshLinks?: boolean
+  /** Only ever saved as false: the computer is kept awake while something downloads (ADR-0079). */
+  keepAwake?: boolean
+  /** Settings › General › When the queue finishes; missing is Do nothing (ADR-0079). */
+  afterQueue?: Exclude<AfterQueue, 'nothing'>
+  /** Settings › Downloads › Keep download history; missing is Forever (ADR-0080). */
+  historyKeep?: Exclude<HistoryKeep, 'forever'>
+  /** Settings › Downloads › Warn before downloading something you already have; missing is Link
+   * or file (ADR-0081). */
+  duplicateCheck?: Exclude<DuplicateCheck, 'both'>
+  /** Only ever saved as true: Reports' "A summary every Monday morning" is off unless turned on
+   * (ADR-0084). */
+  weeklyReport?: boolean
+  /** The Monday ('YYYY-MM-DD') whose summary was last sent, or was counted as sent when the summary
+   * was turned on after that Monday's 09:00, so the first one waits for the next Monday. */
+  weeklyReportSent?: string
   /** Only ever saved as false: Mergelane checks for updates once a day unless turned off. */
   updateAutoCheck?: boolean
   /** Only ever saved as 'beta': Stable is the default. */
@@ -723,14 +767,17 @@ export interface AppSettings {
 
 export type GlassLook = 'clear' | 'tinted'
 
-/** bytes: MB/s. bits: Mbps, as internet plans and speed tests count them. */
-export type SpeedUnit = 'bytes' | 'bits'
+/** The unit every speed is shown in (the design's three, ADR-0071), counted in 1,000s as macOS counts:
+ * kb: always KB/s. bytes: MB/s, dropping to KB/s below 1 MB/s. bits: always Mbps, as internet plans and speed
+ * tests quote speeds. 8 Mbps is 1 MB/s is 1,000 KB/s. */
+export type SpeedUnit = 'kb' | 'bytes' | 'bits'
 
 export const DOWNLOADS_AT_ONCE = { default: 2, min: 1, max: 4 }
 /** Seconds of speed history a download keeps (a sample a second), and so the span the throughput
  * chart always shows. */
 export const SPEED_HISTORY_SECONDS = 60
-export const DEFAULT_SLOW_MODE_SPEED = 2 * 1024 ** 2
+/** 2 MB/s, counted as speeds are (ADR-0071). */
+export const DEFAULT_SLOW_MODE_SPEED = 2_000_000
 
 /** Everything the renderer needs for its first paint, read synchronously by the preload so no
  * saved value flashes in over a default a moment after launch. */
@@ -755,8 +802,15 @@ export interface InitialState {
   glassLook: GlassLook
   solidGlass: boolean
   menuBarSpeed: boolean
+  menuBarSpeedText: MenuBarSpeedText
   notifyWhenDone: boolean
   offerCopiedLinks: boolean
+  catchFreshLinks: boolean
+  keepAwake: boolean
+  weeklyReport: boolean
+  afterQueue: AfterQueue
+  historyKeep: HistoryKeep
+  duplicateCheck: DuplicateCheck
   captureRules: CaptureRules
   routing: DownloadRouting
   /** The last folder picked, if it still exists — otherwise the renderer uses downloadsDir. */
@@ -817,7 +871,9 @@ export interface PendingLink {
   from?: string
   signedInTo?: string
   /** A failed download this looks like the same file as, for the user to resume instead. */
-  resumes?: { id: string; fileName: string }
+  /** `expired`: that download's link had stopped working, so it was matched on name and size
+   * alone (ADR-0078). */
+  resumes?: { id: string; fileName: string; expired?: boolean }
 }
 
 export interface StartTorrentDownloadRequest extends StartDownloadRequestBase {

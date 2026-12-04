@@ -20,6 +20,10 @@ import { create } from 'zustand'
 import { NO_FILTERS, type DownloadFilters } from '@shared/downloadFilters'
 import type { CaptureRules } from '@shared/captureRules'
 import { themeOnPlatform, type ThemeId } from '@shared/themes'
+import type { MenuBarSpeedText } from '@shared/menuBarPanel'
+import type { AfterQueue } from '@shared/queueEnd'
+import type { HistoryKeep } from '@shared/history'
+import type { DuplicateCheck } from '@shared/duplicates'
 import { fadeTheme } from '../theme/appearance'
 import type { DailyFastest, NetworkActivity, NetworkEvent } from '@shared/networkActivity'
 
@@ -35,7 +39,7 @@ export type DownloadFilter = 'all' | 'progress' | 'finished' | 'failed'
 type LoadStatus = 'idle' | 'loading' | 'ready' | 'error'
 
 /** The window's places (the sidebar's): the downloads, the dashboard, the networks or settings. */
-export type Screen = 'downloads' | 'dashboard' | 'networks' | 'settings'
+export type Screen = 'downloads' | 'dashboard' | 'networks' | 'history' | 'settings'
 
 /** Settings' sections. */
 export type SettingsSection = 'general' | 'appearance' | 'downloads' | 'extensions' | 'updates'
@@ -169,6 +173,9 @@ interface AppStore {
   /** Settings › General › On this Mac (ADR-0037). */
   menuBarSpeed: boolean
   setMenuBarSpeed: (on: boolean) => void
+  /** The speed beside the menu bar icon (ADR-0069). */
+  menuBarSpeedText: MenuBarSpeedText
+  setMenuBarSpeedText: (mode: MenuBarSpeedText) => void
   notifyWhenDone: boolean
   setNotifyWhenDone: (on: boolean) => void
   /** Settings › Browser extensions › What the extension does (ADR-0039). */
@@ -180,6 +187,25 @@ interface AppStore {
   /** Persisted — Settings › Downloads › Offer links I copy (ADR-0043). Off unless turned on. */
   offerCopiedLinks: boolean
   setOfferCopiedLinks: (on: boolean) => void
+  /** Persisted — Settings › Downloads › Pick up fresh links from the browser (ADR-0078). On
+   * unless turned off. */
+  catchFreshLinks: boolean
+  setCatchFreshLinks: (on: boolean) => void
+  /** Persisted — Settings › General › Keep the computer awake while downloading (ADR-0079). */
+  keepAwake: boolean
+  setKeepAwake: (on: boolean) => void
+  /** Reports' "A summary every Monday morning" (ADR-0084). */
+  weeklyReport: boolean
+  setWeeklyReport: (on: boolean) => void
+  /** Persisted — Settings › General › When the queue finishes (ADR-0079). */
+  afterQueue: AfterQueue
+  setAfterQueue: (afterQueue: AfterQueue) => void
+  /** Persisted — Settings › Downloads › Keep download history (ADR-0080). */
+  historyKeep: HistoryKeep
+  setHistoryKeep: (keep: HistoryKeep) => void
+  /** Persisted — Settings › Downloads › Warn before downloading something you already have. */
+  duplicateCheck: DuplicateCheck
+  setDuplicateCheck: (check: DuplicateCheck) => void
   /** A link the user copied, offered for download; null when there's none. Kept in memory only. */
   copiedLink: string | null
   /** From main, as the user switched to Mergelane. Passed over when it's already being added or
@@ -441,6 +467,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
     // Only ever saved as false: on clears it.
     persist({ menuBarSpeed: menuBarSpeed ? undefined : false })
   },
+  menuBarSpeedText: initial.menuBarSpeedText,
+  setMenuBarSpeedText: (menuBarSpeedText) => {
+    set({ menuBarSpeedText })
+    // Automatic is saved as nothing.
+    persist({ menuBarSpeedText: menuBarSpeedText === 'auto' ? undefined : menuBarSpeedText })
+  },
   notifyWhenDone: initial.notifyWhenDone,
   captureRules: initial.captureRules,
   routing: initial.routing,
@@ -457,6 +489,36 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setNotifyWhenDone: (notifyWhenDone) => {
     set({ notifyWhenDone })
     persist({ notifyWhenDone: notifyWhenDone ? undefined : false })
+  },
+  catchFreshLinks: initial.catchFreshLinks,
+  setCatchFreshLinks: (catchFreshLinks) => {
+    set({ catchFreshLinks })
+    persist({ catchFreshLinks: catchFreshLinks ? undefined : false })
+  },
+  weeklyReport: initial.weeklyReport,
+  setWeeklyReport: (weeklyReport) => {
+    set({ weeklyReport })
+    persist({ weeklyReport: weeklyReport || undefined })
+  },
+  keepAwake: initial.keepAwake,
+  setKeepAwake: (keepAwake) => {
+    set({ keepAwake })
+    persist({ keepAwake: keepAwake ? undefined : false })
+  },
+  afterQueue: initial.afterQueue,
+  setAfterQueue: (afterQueue) => {
+    set({ afterQueue })
+    persist({ afterQueue: afterQueue === 'nothing' ? undefined : afterQueue })
+  },
+  historyKeep: initial.historyKeep,
+  setHistoryKeep: (historyKeep) => {
+    set({ historyKeep })
+    persist({ historyKeep: historyKeep === 'forever' ? undefined : historyKeep })
+  },
+  duplicateCheck: initial.duplicateCheck,
+  setDuplicateCheck: (duplicateCheck) => {
+    set({ duplicateCheck })
+    persist({ duplicateCheck: duplicateCheck === 'both' ? undefined : duplicateCheck })
   },
 
   offerCopiedLinks: initial.offerCopiedLinks,

@@ -43,7 +43,15 @@ export const testKnobs = {
   slowWarmupMs: positiveNumber('MERGELANE_E2E_SLOW_WARMUP_MS', 5_000),
   slowForMs: positiveNumber('MERGELANE_E2E_SLOW_FOR_MS', 10_000),
   silentAfterMs: positiveNumber('MERGELANE_E2E_SILENT_MS', 5_000),
+  /** How long a network that was delivering may go quiet, while another still delivers, before
+   * its blocks are handed over (ADR-0083). */
+  handoverSilenceMs: positiveNumber('MERGELANE_E2E_HANDOVER_SILENCE_MS', 1_500),
+  /** `MERGELANE_E2E_REPORT_NOW`: the time, in ms since the epoch, the Monday summary reads as now
+   * (main/weeklyReport.ts), so a test can be on a Monday morning whatever the day. */
+  reportNow: positiveNumber('MERGELANE_E2E_REPORT_NOW', 0) || undefined,
   hedgeAfterMs: positiveNumber('MERGELANE_E2E_HEDGE_MS', 2_000),
+  /** How long the countdown at the end of the queue runs, instead of 60 s (ADR-0079). */
+  queueEndMs: positiveNumber('MERGELANE_E2E_QUEUE_END_MS', 0) || undefined,
   /** How long the speed test's download and upload each run, instead of 10 s (ADR-0064). */
   speedTestMs: positiveNumber('MERGELANE_E2E_SPEEDTEST_MS', 0) || undefined,
   /** How long a magnet link may take to find peers that send its metadata. */
@@ -90,6 +98,14 @@ export function testRecord(kind: string, value: unknown, replace = false): void 
   >
   if (replace) store[kind] = value
   else ((store[kind] ??= []) as unknown[]).push(value)
+}
+
+/** `MERGELANE_E2E_REPORT_CSV`: where Reports' Export CSV writes, with no save dialog, so a test
+ * never writes to the real Downloads folder. Read on every call, so a test can set it once it
+ * knows its folder. */
+export function testReportCsvPath(): string | undefined {
+  if (app.isPackaged) return undefined
+  return process.env['MERGELANE_E2E_REPORT_CSV']
 }
 
 /** `MERGELANE_E2E_DAEMON_INSTALLED`: whether the helper counts as installed, '1' or '0'; unset

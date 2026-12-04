@@ -40,7 +40,7 @@ Last updated: 2026-11-11
 
 ### Promotional video (2026-11-14, branch `promo-video`, worktree `../mergelane-promo`)
 
-- **Done (ADR-0065):** a 98-second promotional film in `promo/`, made with Remotion 4.0.543. It is built from the
+- **Done (ADR-0085):** a 98-second promotional film in `promo/`, made with Remotion 4.0.543. It is built from the
   real app's screens, captured from the development build with the e2e switches, demo networks and demo
   downloads. The cuts are text-led with an original score generated in code. Plan, storyboard and narration are
   in `promo/docs/PLAN.md`; editing and re-rendering are in `promo/README.md`.
@@ -58,6 +58,405 @@ Last updated: 2026-11-11
   - the owner watches the cuts;
   - optionally, a recorded voice-over on the narration track;
   - decide whether `promo/public/captures` (26 MB of PNG) is committed or re-captured on demand.
+
+### New features, Phase 3: handover follow-ups (2026-12-04, branch `handover-followups`, on `reports`)
+
+- **Done (ADR-0083 follow-up):** while System merge is on and something downloads, a link the helper reports `down`
+  is handed over at once, as a quiet network is. A fast-check property (1000 runs) drops and brings back networks in
+  random orders and checks the handover rules.
+- Tests: new cases in `handover.test.ts`, `daemonApi.spec.ts`, `scheduler.spec.ts`; one new e2e test in
+  `handover.spec.ts`.
+- Owner's manual check (unplug the iPhone, leave Wi-Fi range) still to do.
+
+### New features, Phase 3: Reports (2026-12-03, branch `reports`, on `handover`)
+
+- **Done (ADR-0084, plan feature 8):** the Dashboard's Reports (7 days, 30 days, 12 weeks; time saved, downloaded,
+  busiest day, fastest merged speed, each network's share; stacked bars that read out by pointer or arrow keys), Export
+  CSV through a save dialog, the Monday summary notification (off until turned on), and "Saved by merging" in a
+  finished download's details past 30 s. Networks no longer connected keep a colour of their own in Reports.
+- Tests: new `reports.test.ts`, `ReportsSection.test.tsx`; new cases in `inspector.test.tsx` and
+  `useTrayStatus.test.tsx`; `reports.spec.ts` (2 e2e tests).
+- **Phase 3 is complete** with this PR and #118. Owner's checks still to do: a week of real data in Reports, and the
+  Monday notification on a built app.
+
+### New features, Phase 3: hot-swap handover (2026-12-03, branch `handover`, on `main`)
+
+- **Done (ADR-0083, plan feature 1):** when a network drops (its interface goes, or it goes quiet for 1.5 s while
+  another delivers), the blocks it was fetching go first to the networks left, their idle streams are woken, and on
+  Auto they take its streams over at once. Each handover (chunks, networks, time) is put on the download and kept with
+  the drop in the dropouts log; the merge diagram shows the chunks moving across with a note, and the dropouts lines
+  and the download's network row say so.
+- Tests: new `handover.test.ts` (unit), `handover.spec.ts` (3 e2e tests); new cases in `scheduler.spec.ts`,
+  `concurrency.spec.ts`, `networkActivity.test.ts`, `Confluence.test.tsx`, `inspector.test.tsx`,
+  `NetworksScreen.test.tsx`, `downloadGlyphs.test.tsx`.
+- Follow-ups (the helper's `down` link state as a drop; a fast-check property over drop and return sequences) are
+  done on `handover-followups`. Owner's manual check (unplug the iPhone, leave Wi-Fi range) still to do.
+
+### New features, Phase 2: daily usage recording (2026-11-26, branch `usage-recording`, on `duplicates`)
+
+- **Done (ADR-0082, plan feature 8's recording):** each day's bytes per network from what downloads receive
+  (`Limits.take`), the seconds with traffic, time saved by merging (the minute rule, D11) and the fastest merged speed,
+  in `mergelane.db` schema 3, written once a minute and at quit; each finished download's own active time and time
+  saved; `usage:report` for Reports to read.
+- Tests: new `usage.test.ts` (19 tests); `usage.spec.ts` (3 tests, passed 5 times over with two networks).
+- **Phase 2 is complete** with this PR (#115, #116 and this one). Next: Phase 3, handover and the Reports screen.
+
+### New features, Phase 2: duplicate detection (2026-11-26, branch `duplicates`, on `history-store`)
+
+- **Done (ADR-0081, plan feature 4):** New download warns about the same link (finished or still downloading), the
+  same file from another site whose published SHA-256 (`Repr-Digest`, `Digest` or a `.sha256` file beside it) matches
+  the one worked out when it finished, and the same torrent by its info hash; the button reads Download again; the
+  setting Off / Same link / Link or file. History schema 2 keeps each finished file's SHA-256 and each torrent's info
+  hash.
+- Tests: new `digests`, `duplicates`, `DuplicateNotice`, `useDuplicate` unit tests, and new cases in
+  `NewDownloadDialog` and `HistorySettings`; `duplicates.spec.ts` (7 tests).
+- Next in Phase 2: daily usage recording.
+
+### New features, Phase 2: download history (2026-11-26, branch `history-store`)
+
+- Phase 1 merged into `main` (#111 to #114). Phase 2 started.
+- **Done (ADR-0080):** `userData/mergelane.db` on Node's `node:sqlite`; every download recorded from its start;
+  removing from the list keeps it in History; the History place (search, filters, groups, Download again, Show in
+  Finder, Copy link); Settings › Downloads › "Duplicates and history" (keep for 30 days, a year or forever; Clear
+  history); history.json brought in once; links' queries sealed.
+- Tests: new `history`, `HistoryScreen`, `HistorySettings` unit tests; `history.spec.ts` (6 tests); `removal.spec.ts`
+  and the Telegram test adapted to the new store.
+- Next in Phase 2: duplicate detection (SHA-256 on finish), then daily usage recording.
+
+### New features, Phase 1: choosing a torrent's files (2026-11-26, branch `torrent-files`, on `sleep-queue-end`)
+
+- **Done (plan feature 9):** the design's TorrentFiles in New download and a download's details: "All files" with how
+  many are chosen and their size, Videos only, each folder inside the torrent with its own tick
+  (`shared/torrentTree.ts`), progress bars as it runs, "Choose at least one file.", and the note on shared pieces. The
+  engine was already there (`torrent/files.ts`, `chooseTorrentFiles`).
+- Tests: 748 unit tests pass (new `torrentTree`, `TorrentFiles` tests); a new `torrent.spec.ts` test opens a .torrent,
+  uses Videos only and downloads just the videos.
+- **Phase 1 is complete** (#111, #112, #113 and this PR). Next: Phase 2, the history store and duplicates.
+
+### New features, Phase 1: sleep and the end of the queue (2026-11-26, branch `sleep-queue-end`, on `expired-links`)
+
+- **Done (ADR-0079):** "Keep the Mac awake while downloading" and "When the queue finishes" (Do nothing, Sleep, Shut
+  down) in Settings › General; a 60-second countdown after the last download ends by itself, with the notice and a
+  notification; macOS `pmset sleepnow` and the kAEShutDown Apple event, Windows SetSuspendState and `shutdown /s /t 0`.
+- Tests: 731 unit tests pass (new `queueEnd`, `powerCommand`, `QueueEnd` tests); `queueEnd.spec.ts` (5 tests).
+- **For the owner:** check sleep and shut down once on a built app, on the Mac (macOS may ask to let Mergelane
+  control loginwindow) and on Windows, with an unsaved document open for the shutdown.
+- Next in Phase 1: the rest of torrent file choice.
+
+### New features, Phase 1: expired-link recovery (2026-11-26, branch `expired-links`, on `crash-safe-resume`)
+
+- **Done (ADR-0078):** a link refused (401/403/410) in a row stops the download at once at its progress (2 refusals for
+  a signed link, 3 on every network otherwise); the fresh-link panel in its details; a fresh link checked as before,
+  refused with the design's message when it is another file, its ETag kept; "Same file … Continuing from N%"; from
+  the browser, the download carries on by itself, behind "Pick up fresh links from the browser".
+- `formatPercent` moved to `shared/speedText.ts`, so the main process and the window round alike.
+- Tests: 712 unit tests pass (new `linkExpiry`, `FreshLink`, `format` tests); `expiredLink.spec.ts` (5 tests).
+- Next in Phase 1: sleep and the end of the queue, and the rest of torrent file choice.
+
+### New features, Phase 1: crash-safe resume (2026-11-26, branch `crash-safe-resume`)
+
+- The plan for nine features from the redesign prototype is merged (`docs/plans/2026-11-new-features-plan.md`, #110).
+  The owner parked the wireless iPhone lane (D3: no Apple Developer account). Phase 1 started.
+- **Done in this branch (ADR-0077):** progress saved every 2 s (adaptive on slow drives), data then map, each
+  flushed, and the folder too; a save cut off at its rename is read from its temporary file; `session.json` tells a
+  crash from a quit; after a crash, running and queued downloads carry on in their order; the recovery note on
+  Downloads, "progress saved N s ago" in the details, and Settings › Downloads › "If something goes wrong".
+- Correction to the plan: no koffi call is needed for `F_FULLFSYNC`; Node's `FileHandle.sync()` already uses it on
+  macOS (libuv v1.52.1).
+- Tests: 679 unit tests pass (new `recovery.test.ts`, `journal.test.ts`, `RecoveredBanner.test.tsx`,
+  `SafetySettings.test.tsx`; every new file 100%). Full e2e: 838 passed, 5 skipped, 0 failed. The chaos suite found
+  that a resumed download wasn't saved at once; fixed. `nzb.spec.ts`'s wrong-password test failed on `main` too
+  (two "Download again" buttons); its locator now names the exact one.
+- Next in Phase 1: expired-link recovery, then sleep and the end of the queue with the rest of torrent file choice.
+- Owner, 2026-11-26: "go ahead with your recommendations": every plan decision is taken (D1, D2, D4 to D13). Built
+  here: D6 (downloads running at a quit carry on too, a paused one stays paused) and D1 (the new prototype saved as
+  `design-system/mergelane/redesign/prototype-features.html`). D5 was already so.
+
+### Release 0.7.0 (2026-11-24, branch `release-0.7.0`)
+
+- Version 0.7.0 (the extension 1.2.0), with the dependency upgrades (#97 to #103), the smaller app.asar, Node.js 24
+  builds (#107) and the extension's settings (#108). Changelog section written for users.
+- Next: merge, then `scripts/release/local-release.mjs --version 0.7.0` on `main`, and `--upload` for a draft the
+  owner publishes (docs/RELEASING.md). Windows stays a preview: the laptop checks in ADR-0075 are still to do.
+
+### The extension's settings pages read as one (2026-11-24, branch `extension-options-ui`)
+
+- Mergelane's options page and uBO Lite's settings page share one header, with Downloads and Ad blocking as
+  sections that link to each other, and uBO Lite's page is drawn in Mergelane's look (ADR-0076).
+- Mergelane's page: the connection beside the name, the small-file size under its switch, a notice when Mergelane's
+  own setting stops sending downloads, an inline error for a mistyped site.
+- Tests: `options.test.ts` (19, `options.ts` 100%), `ubol.test.mjs` (28), `extensionAdblock.spec.ts` (10) and
+  `extension.spec.ts` (4) pass.
+
+### Builds use Node.js 24 (2026-11-24, branch `ci-node-24`)
+
+- `windows` (with #105, the Windows test fixes) merged into `main` through #106; both branches are level at
+  `8742ceb`.
+- `ci.yml`, `release.yml` and `youtube-live.yml` move from Node 22 to Node 24, as `windows-test.yml` already was.
+  npm 11 (Node 24) blocks dependency install scripts except those listed in `allowScripts` in `app/package.json`;
+  npm 10 (Node 22) ignores that list, so a release built on Node 22 would have run every package's install scripts.
+- `scripts/ci/local-root.sh` now refuses Node older than 24, with two new tests in `local-root.test.sh` (36 pass);
+  README, `app/README.md` and `docs/MEDIA-TOOLS.md` say Node.js 24.
+
+
+- The owner has no Windows PC for now, so the Windows test kit ran for the first time on GitHub's free Windows
+  machines, x64 (Windows Server 2025) and arm64 (Windows 11), through a hand-started workflow,
+  `windows-test.yml` (ADR-0075; on `main` through #104). CI otherwise stays paused.
+- **Proven on real Windows, both chips:** Mergelane installs, opens, its browser bridge answers, both helpers say the
+  version, Open with lists it for .torrent and .nzb, and it uninstalls cleanly; the System merge test passes every
+  step, crash recovery and clean removal included; the daemon's Go tests pass (the kit's 13 packages, natively and
+  as kit programs); the Downloads folder is never touched.
+- **Fixed on the way:** three kit bugs (a process path read twice, a report too big for Windows PowerShell 5.1's
+  ConvertTo-Json, fixtures not shipped); Go tests that assumed macOS; one SOCKS5 race (unused by the shipped
+  helper). Details in ADR-0075.
+- **Still the laptop's:** the tests that show a normal user refused (the runners are administrators), the
+  hardware run (several networks, unplug, sleep, VPN), the look by eye, and saving the news server password.
+
+### Packaging: app.asar holds only what the app loads (2026-11-23, branch `packaging-asar-files`)
+
+- From the architecture audit. 0.6.0's `app.asar` held 135 MB the app never reads: the extension's uBO Lite build
+  cache and a second copy of its builds (the app loads them from `Contents/Resources/browser-extension`), `e2e/`,
+  `test-results/`, `scripts/`, `patches/`, tsbuildinfo files, configs and `app/LICENSE` (also shipped outside).
+- `electron-builder.yml`'s `files` now lists what goes in (`out/**`, `resources/**` less the media tools); the
+  koffi and WebRTC exclusions stay. `electron-builder.win.yml` drops its now needless self-exclusion.
+- `scripts/check-package.mjs` replaces `check-torrent-package.mjs` as the `afterPack` hook: the build fails if the
+  archive holds anything but `package.json`, `node_modules`, `out` and `resources`, or the media tools or WebRTC
+  packages inside them (ADR-0074). A CI step runs its tests.
+- **Tests:** `scripts/check-package.test.mjs`, 8 tests, 100% lines, branches and functions; it rejects 0.6.0's
+  archive. Mac DMG built into scratch: `app.asar` 30.9 MB (0.6.0: 214.8 MB), app 571 MB (782 MB), DMG 246 MB
+  (291 MB). `scripts/ci/package-test.sh --local` passes: the app reaches ready, the owner's Mergelane untouched,
+  `~/Downloads` unchanged.
+- **Not run:** the Windows build (deferred until the macOS work is done); the same rules and check apply to it.
+
+### Dependency upgrades: the daemon's Go modules (2026-11-23, branch `deps-go-modules`)
+
+- golang.org/x/net v0.56.0 → v0.63.0, golang.org/x/sys v0.46.0 → v0.50.0, gVisor `go` branch 2026-07-01
+  (`69c2d17aea96`, tun2socks v2.7.0's pin) → 2026-11-23 head (`83df8eae069e`). tun2socks stays at v2.7.0, its
+  newest; it builds against the new gVisor unchanged.
+- gVisor's head declares `go 1.27.3`, so the `go` line is now 1.27.3; `toolchain go1.27.4` added for GO-2026-6859
+  (ADR-0073). `go mod tidy` also marks go-winio and wireguard as direct, which the Windows code imports.
+- x/net's `route` and `publicsuffix` packages, the two the daemon uses, are byte-identical between v0.56.0 and
+  v0.63.0, so `rib`'s `rtm_use` workaround still holds (comment updated). gVisor's TCP stack had five months of
+  fixes (SACK, RACK, delayed ACKs, keepalive locks); the engine's gVisor tests pass on it.
+- **Tests:** `go build`, `go vet`, staticcheck v0.8.2 for macOS arm64 and Windows x64/arm64; `go test -race ./...`
+  14 packages pass (83.7% statements, unchanged code). govulncheck v1.10.0: none, macOS and Windows. Daemon binary:
+  go1.27.4, `minos 13.0`.
+- **Not run:** the simulated-network and local-root suites (CI paused; no root tests on the owner's Mac), and the
+  Windows kit on the laptop. Those are where a gVisor behaviour change would show.
+
+### Dependency upgrades, phase 4: Electron 45 (2026-11-23, branch `deps-4-electron45`)
+
+- **First, on Electron 44 (own commit):** safeStorage's synchronous calls, deprecated in 45 and removed in 46, are
+  gone. The browser sign-in kept with a download (`downloadManager.ts`) and the news server's password
+  (`nzb/usenetServer.ts`) now go through `shared/sealing.ts` and `main/secrets.ts`, using
+  `isAsyncEncryptionAvailable`, `encryptStringAsync` and `decryptStringAsync`. Electron documents that
+  `decryptStringAsync` opens what `encryptString` sealed. A download's sign-in is re-sealed from memory on every
+  save; a password sealed under a replaced key (`shouldReEncrypt`) is written back re-sealed. `viewOf` is now async.
+  The audit had counted only the download manager's calls; the Usenet password had four more.
+- **Then:** Electron 44.11.5 → 45.4.1 (Chromium 156, Node 24.22.3); `allowScripts` follows. None of 45's other
+  breaking changes reach the app: the preload only requires `electron`, `window.open` is always denied, nothing
+  uses screen capture, content tracing or raw file descriptors inside the asar. electron-vite 6 has no Electron 45
+  entry yet and builds for its newest, 44 (Node 24.18, Chrome 152), which 45 runs.
+- **Not documented by Electron:** whether the synchronous `decryptString` of an older Mergelane opens what
+  `encryptStringAsync` seals. Going back to 0.6 after this version may cost the saved sign-ins and the news server's
+  password (entered again); nothing else.
+- **Tests:**
+  - New Vitest: `sealing.test.ts`, 8 tests; `sealing.ts` 100% statements, branches and functions, on the per-file
+    list. All: 65 files, 628 passed.
+  - New e2e, each passing on the old synchronous code and the new: `recovery.spec.ts` "a browser sign-in is kept
+    sealed on disk, and sent again after a relaunch"; `nzb.spec.ts` "a password sealed by an earlier Mergelane still
+    opens after updating" (seals the old way, relaunches, downloads with it).
+  - Playwright, full suite on Electron 45 (6.0 min): 833 passed, 5 skipped, 1 failed: `nzb.spec.ts:234`, the
+    failure already on `main`. `~/Downloads` untouched.
+  - Unpacked Mac build: `codesign --verify --deep --strict` passes, Electron 45.4.1, koffi `darwin_arm64`, all 14
+    Electron binaries `minos 13.0`. `npm audit`: 11, unchanged.
+
+### Dependency upgrades, phase 3b: Vite 8 (2026-11-23, branch `deps-3b-vite8`)
+
+- **Done:** Vite 7.3.8 → 8.3.8 (Rolldown and Oxc instead of esbuild and Rollup), electron-vite 5.0.0 → 6.0.0,
+  `@vitejs/plugin-react` 5.2.0 → 6.3.0, upgraded together (plugin-react 6 requires Vite 8). No config change:
+  neither `electron.vite.config.ts`, `vitest.config.ts` nor `extension/build.mjs` uses `rollupOptions`, `esbuild`
+  options or object `manualChunks`, and the extension source has no `import.meta`. esbuild is no longer installed,
+  so its two `allowScripts` entries are gone.
+- **Build output:** main bundle 710 KB → 785 KB and renderer JS 2.05 MB → 2.09 MB, both unminified as before; the
+  growth is Rolldown's output style. The same packages stay external (koffi, WebTorrent, parse-torrent,
+  fs-chunk-store, bittorrent-peerid, still loaded with `import()`). The extension builds the same files; its JS is
+  about 15% larger.
+- **Found on the way:** the local `extension/dist/chrome` holds `_metadata/generated_indexed_rulesets/`, which Chrome
+  writes when the e2e tests load the unpacked extension. It is packed into the app with the rest of `extension/`
+  (the `files`-rule leak noted in phase 2).
+- **Tests:**
+  - typecheck, lint and `format:check`: clean. Vitest (now on Vite 8): 64 files, 620 passed; 98.76%.
+  - Playwright, full suite (5.4 min, quiet machine): 830 passed, 5 skipped, 2 failed. `nzb.spec.ts:234` is the
+    failure already on `main`. `clipboardOffer.spec.ts:146` failed in its clean-up check: the real clipboard held
+    HTML without the raw Apple HTML type, and Electron adds `<meta charset='utf-8'>` when that HTML is written back
+    (the test's own comment notes this). It depends on what the clipboard holds; run again, it passes 6 of 6.
+
+### Dependency upgrades, phase 3a: TypeScript 6 (2026-11-23, branch `deps-3a-typescript6`)
+
+- **Done:** TypeScript 5.9.3 → 6.0.3 (typescript-eslint 8.73 accepts `<6.1.0`). The only errors were TS5101 on
+  `baseUrl`, deprecated in 6.0 and gone in 7.0. Removed `baseUrl` from `tsconfig.json`, `tsconfig.node.json`,
+  `tsconfig.web.json` and `tsconfig.e2e.json`; `paths` now start with `./`, which resolves against each
+  tsconfig's own folder (TypeScript 4.1+), the same folder `baseUrl: "."` named. No `ignoreDeprecations`. The other
+  6.0 default changes (`strict` on, `types` = `[]`, `rootDir` = `.`) produced no errors: every config already sets
+  `strict`, and the node and e2e configs inherit `types: ["node"]`.
+- **Tests:**
+  - typecheck (node, web, e2e, extension), lint and `format:check`: clean. Vitest: 64 files, 620 passed; 98.76%.
+  - Playwright, full suite: 829 passed, 5 skipped, 3 failed. `nzb.spec.ts:234` is the failure already on `main`.
+    `torrent.spec.ts:50` and `:243` hit their time limit while the Mac's load average was over 60; alone they pass
+    6 of 6.
+
+### Dependency upgrades, phase 2: small changes (2026-11-23, branch `deps-2-minor`)
+
+- **Done:**
+  - Playwright 1.63.0 → 1.65.1 (Chromium 159). `extensionMedia.spec.ts` now serves the YouTube stand-in over HTTPS
+    with a throwaway self-signed certificate made by `openssl` in the test's temp folder; the test browser ignores
+    certificate errors. Chromium 159 switches `http://www.youtube.com` to HTTPS before the request leaves, so the
+    plain-HTTP stand-in could no longer be reached. Only `www.youtube.com` moved; every assertion is unchanged.
+  - `cn` 0.3.3 → 0.5.2. Its merge changes (bg gradients, `px`/`ps`/`pe`, custom `animate-*`) touch no class
+    combination in the renderer: `animate-in` and `animate-out` sit under different variants.
+  - `eslint-plugin-react-refresh` 0.5.8 (no lint changes), `@types/node` 24.19.2 (Electron 44 bundles Node 24).
+  - `@base-ui/react`, `lucide-react`, `date-fns`, `react-day-picker`, `class-variance-authority`, `cn` and `zustand`
+    moved to `devDependencies`: only the Vite-bundled renderer uses them, so electron-builder no longer copies them
+    into `app.asar`. Measured on an unpacked Mac build: `node_modules` in the asar 111 MB → 35 MB, the asar
+    205 MB → 171 MB.
+- **Held back:** Prettier stays at 3.9.6. 3.10.1 moves the doc comments of the `DashErrorCode` union
+  (`media/dash/errors.ts`) onto the wrong members; recheck at the next Prettier release.
+- **Not in this phase:** the rest of the asar is the `files`-rule leak from the architecture audit (`extension/`
+  twice, 149 MB; `e2e/`; tsbuildinfo files). It needs an `electron-builder.yml` change, not a dependency change.
+- **Tests:**
+  - typecheck, lint and `format:check`: clean. Vitest: 64 files, 620 passed; 98.76% statements.
+  - `extensionMedia.spec.ts` alone on Playwright 1.65.1: 13 passed.
+  - Playwright, full suite: 827 passed, 5 skipped, 5 failed. `nzb.spec.ts:234` is the failure already on `main`.
+    The other four (`scheduleQueue.spec.ts:145`, `:330`, `:359`, `routing.spec.ts:49`) hit their 1-minute timeout
+    while the Mac's load average was 27 to 44 on 10 cores; alone they pass 12 of 12. These schedule and routing
+    tests are load-sensitive: they also timed out in phase 1's slow run.
+  - `npm audit`: 11 (6 moderate, 5 high), unchanged from phase 1. `~/Downloads` untouched (191 entries before and after).
+
+### Dependency upgrades, phase 1: security and safe updates (2026-11-23, branch `deps-1-safe`)
+
+- **Plan:** the owner approved a five-phase dependency upgrade plan on 2026-11-23 (audit doc shared in chat). This is
+  phase 1: patch and minor updates only, no source changes.
+- **Done:** Electron 44.4.4 → 44.11.5 (fixes GHSA-x562-297c-g43g and GHSA-jr5w-w6x2-84p9), electron-builder 26.18.0,
+  Vite 7.3.8 (five dev-server advisories), Vitest and coverage 5.1.1, React 19.3.1, Tailwind 4.3.5, Base UI 1.9.0,
+  lucide-react 1.78.0, zustand 5.1.0, cn 0.3.3, koffi 2.16.4, fast-check, jsdom, user-event, `@types/chrome`, the
+  Prettier ESLint config; transitive refresh of typescript-eslint 8.73.0, zod 4.6.7, fast-uri 3.1.9,
+  source-map-js 1.2.4 and ip-address 10.7.6. The `allowScripts` entries follow the new Electron and koffi versions
+  (koffi 2.16.4's install script was blocked until then).
+- **`npm audit`:** 24 → 11 (high 10 → 5). Left: `ip` inside WebTorrent's tracker client (no fixed release) and
+  electron-builder's own transitive `undici`, `minimatch` and friends (build machine only).
+- **Held back from this phase:** Playwright stays at 1.63.0. 1.65.1 ships Chromium 159, which upgrades
+  `http://www.youtube.com` to HTTPS, so `extensionMedia.spec.ts` "a YouTube video goes by its page" fails with
+  `ERR_SSL_PROTOCOL_ERROR` (proved by swapping only Playwright). Moved to phase 2 with a test that serves HTTPS.
+- **Tests:**
+  - typecheck, lint and `format:check`: clean.
+  - Vitest: 64 files, 620 passed (same as before the upgrade); 98.76% statements.
+  - Playwright, full suite: 829 passed, 5 skipped, 3 failed. Two schedule tests (`scheduleQueue.spec.ts:309`,
+    `:359`) timed out while the Mac was under heavy load (the run took 14.8 min instead of 6.6); alone they pass
+    6 of 6. `nzb.spec.ts:234` fails the same way on the original `main` dependencies (its "Download again" locator
+    matches two buttons), so it was already broken before this phase; not fixed here.
+  - macOS package: built, `codesign --verify --deep --strict` passes, Electron 44.11.5, koffi `darwin_arm64`
+    present, minimum macOS 13.0. Not run: the packaging test (quarantine; never on the owner's Mac) and the Windows
+    build and test kit (needs the owner's laptop).
+
+### The menu bar: the whole Mac's speeds, download and upload, and a menu (2026-11-17, branch `menu-bar-system-speed`)
+
+- **Done (ADR-0066):** the owner asked why the menu bar showed no speed: it only showed Mergelane's own downloads.
+  While System merge is on, the menu bar now shows the whole Mac's traffic: each network's own counters
+  (`linkRxBps`, `linkTxBps` from the helper's existing `stats`), added up. When merging is off, there is no helper,
+  or the helper can't answer within 0.9 s, it shows Mergelane's downloads and torrent uploads. A test run asks only a
+  fake helper. No helper (Go) change and no protocol change.
+- **Done (ADR-0067), after the design's "The menu bar menu"** (the owner's published prototype):
+  - the title shows "↓27.9 ↑2.8 MB/s", download and upload in one unit;
+  - a click on the icon opens a 360px menu: "Merged across X of Y networks", the merged download and upload, a bar of
+    each network's share, every network with its speeds, its share and what it brought in today ("Off" or "Out" and
+    "Not connected" instead), "… downloaded today", then Open Mergelane ⌘O, Pause all downloads, New download… ⌘N,
+    Settings… ⌘, and Quit Mergelane ⌘Q;
+  - the commands are a real menu (pointer or arrow keys, Return or Space, ⌘ keys, Esc);
+  - it is its own window (`main/menuBarPanel.ts`, page `#menubar`). Download, history and network updates now go to
+    it as well as to the window (`main/otherPages.ts`), so it works with the window closed;
+  - the Settings hint says which numbers the menu bar shows. Windows is unchanged.
+- **Tests:**
+  - Vitest: all 61 files, 595 passed, and the per-file 90% gate passed. New or changed: `menuBarPanel.test.ts` (13),
+    `speedText.test.ts` (`formatSpeedPair`), `MenuBarPanel.test.tsx` (11), `useTrayStatus.test.tsx`,
+    `OnThisMacSettings.test.tsx`. `menuBarPanel.ts`, `MenuBarPanel.tsx`, `useMenuBarData.ts`, `useTrayStatus.ts`
+    and `OnThisMacSettings.tsx`: 100% lines.
+  - Playwright: `onThisMac.spec.ts` (the title; the menu against the real window and page: its numbers, the fake
+    helper on, Pause all, ⌘N, the arrow keys and Return to Settings, opening and closing), `daemonApi.spec.ts`
+    (`readSystemTraffic`: on, off, refusals, unreadable or silent helper, no helper), `systemMerge.spec.ts` (one
+    wait now waits for `events`, since the menu bar asks for `status` every second), `notificationArea.spec.ts`:
+    65 passed.
+  - The main-process files are covered by those Playwright tests. Vitest's coverage doesn't include them.
+  - Full smoke suite (`--grep @smoke`, 3 workers): 775 passed, 1 skipped, none failed.
+  - Typecheck, ESLint and Prettier clean on the changed files.
+  - Screenshots of the menu in light and dark mode, with three networks shaped like the design's, match it.
+- **Fixed (ADR-0068): the menu over full-screen apps.** The owner found no menu over VS Code or Chrome in full
+  screen (on 0.5.1's native menu). The new menu is now a `panel` window on every Space, the full-screen ones
+  included, at the pop-up menu level, shown without activating Mergelane, and placed under the icon. Tests:
+  `menuBarPanel.test.ts` 14 passed (100% lines and branches), `onThisMac.spec.ts` and `notificationArea.spec.ts`
+  12 passed.
+- **Checked by hand (owner):** the menu opens over VS Code in full screen.
+- **Done (ADR-0069): the speed beside the icon, and plainer wording.** Automatic by default (shows only while 2 or
+  more networks are connected, Don't use left out), Always or Never in Settings › General ("Show Mergelane in the
+  menu bar", then "Speed beside the icon"), and a switch row in the menu. Fixed on the way: a title that became
+  empty after a settings change wasn't cleared. Networks' System merge and routing options reworded; networks named
+  as in the window; "65 connections" instead of "· 65". Tests: Vitest all passing (see below); Playwright
+  `onThisMac.spec.ts` 7 passed, `systemMerge.spec.ts`, `dashboard.spec.ts`, `notificationArea.spec.ts`,
+  `routing.spec.ts`, `speedTestUi.spec.ts` passed.
+- **Done (ADR-0070), after the owner's updated design:** the Dashboard shows "Total speed, all apps", every byte on
+  each network from every app, read from macOS's own adapter counters (sysctl NET_RT_IFLIST2 through koffi, as the
+  helper reads them; no helper needed), even with no downloads ("Includes X of downloads" / "No downloads running.
+  This is other apps."). The Downloads view says "Download speed". The Confluence has the design's glass lens,
+  "N× your fastest network", a swatch and share per network, and picks a lane out when pointed at. Windows keeps
+  the merged download speed on the Dashboard for now.
+- **Done (ADR-0071):**
+  - three speed units, KB/s, MB/s and Mbps, all counting in 1,000s, used everywhere;
+  - the Dashboard's card frosted instead of refracting: no flicker, readable on Liquid Glass, and the markings stop
+    at its edge;
+  - "Last minute, all apps" charts the same total as the card.
+
+  Measured with `top`: the Dashboard takes about 2% of one core, with or without a download.
+- **Done (ADR-0072):** the chosen unit is the only one shown (MB/s no longer drops to KB/s). A new end-to-end test
+  reads every place in each unit, and fails when the old rule is put back.
+- **Merged:** PR #94 into `main` (2026-11-17); released in 0.6.0.
+- **Re-verified, 2026-11-17:**
+  - all 73 IPC channels have a handler, a preload method and a channel name;
+  - typecheck, ESLint and Prettier (whole app) clean;
+  - Vitest 620 passed, with the coverage gate;
+  - `npm run build` passed;
+  - Playwright smoke 781 passed, 1 skipped;
+  - no helper (Go) change.
+
+  Packaging (DMG) was not run again.
+- **Not yet checked by hand:** the menu on the second display, with the real helper merging, and the Dashboard's total
+  on the owner's own networks. The owner's merging was off: the Mac restarted at 18:32, and
+  auto-resume found no network with internet yet, so it stayed off.
+- **Next:** the owner reviews; commit and pull request when they say so.
+
+### macOS 13 Ventura as the minimum (2026-11-17, branch `macos-13-minimum`)
+
+- **Done (ADR-0065):** the owner asked for macOS 11 Big Sur. The audit found that macOS 11 needs Electron 37 and
+  Go 1.24, which no longer get security fixes, and that every Apple-silicon Mac can run macOS 27 anyway, so the owner
+  chose macOS 13 Ventura, the oldest Electron 44 and Go 1.27 support. `minimumSystemVersion: '13.0'`; FFmpeg built
+  for 13.0 (it was 27.0, the only program in the app that needed more than 13); `fetch.mjs` refuses any fetched or
+  built program that needs a newer macOS (`MACOS_MINIMUM`, read with `vtool`); `package-test.sh` checks every Mach-O
+  file in the app the same way; `local-root.sh` runs on 13 or later. README, release notes, the three READMEs, CLAUDE.md
+  and ADR-0003/0053 updated.
+- **Tests:** `fetch.test.mjs` 75 passed (4 new: the version reader, the comparison, a program for macOS 14 refused
+  and one for exactly 13 taken, and the four places that state the minimum kept equal), `fetch.mjs` 99.0% lines;
+  `notes.test.mjs` 49 passed (`notes.mjs` 99.6%); `local-root.test.sh` 34 passed (2 new: macOS 12.7.6 refused, 27.2.1
+  accepted; the fake Mac now runs 13.0); `check-repo` 18 passed; `scripts/ci/*.test.mjs` 95 passed,
+  `local-release.test.mjs` 24 passed, the Windows script tests 95 passed, `sources.test.mjs` 18 passed; app typecheck
+  clean and Vitest 568 passed (no app code changed). The daemon's code is unchanged, so its Go tests were not re-run.
+- **Packaging test (local mode), on a DMG built from this branch:** passed. `LSMinimumSystemVersion` 13.0; 139 Mach-O
+  files, every one with macOS arm64 code runs on 13.0 (Electron and the native modules 13.0, Deno 12.0, yt-dlp 11.0,
+  FFmpeg now 13.0); 8 Intel-only or iOS prebuilds inside npm packages hold no macOS arm64 code and are passed. The app
+  reached ready, and the owner's Mergelane and `~/Downloads` were unchanged. The same check run on the 0.5.0 app flags
+  its FFmpeg (27.0) and nothing else.
+- **Not yet tried on macOS 13 itself:** no Mac or VM with macOS 13 here, GitHub has no runner older than macOS 15,
+  and CI is paused. ADR-0065 lists what to check there by hand.
+- **Merged:** PR #92 into `main` (2026-11-17); released in 0.5.1.
+- **Next:** the owner tries 0.5.1 on a Mac with macOS 13 (or 14) if one is at hand.
 
 ### Connection speed test (2026-11-14, branch `speed-test`)
 

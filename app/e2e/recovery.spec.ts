@@ -11,7 +11,10 @@ import { seededBytes } from './origin'
 const SIZE = 32 * BLOCK
 
 test.describe('restart @smoke', () => {
-  test('normal quit mid-download → relaunch paused → resume', async ({ mergelane, serve }) => {
+  test('normal quit mid-download → relaunch → it carries on by itself', async ({
+    mergelane,
+    serve
+  }) => {
     const origin = await serve({ size: SIZE })
     const reached = origin.hold(10 * BLOCK + 500)
     const id = await mergelane.start(origin.url(), origin.sha256, { connections: 2 })
@@ -21,13 +24,81 @@ test.describe('restart @smoke', () => {
     origin.release()
     await mergelane.launch()
 
+    // It was running when Mergelane quit, so it carries on (plan D6, ADR-0077).
     const restored = await mergelane.currentHttp()
     expect(restored?.id).toBe(id)
-    expect(restored?.status).toBe('paused')
+    expect(['queued', 'downloading', 'completed']).toContain(restored?.status)
     expect(restored?.bytesDownloaded).toBeGreaterThan(0)
+    // A quit is no crash: nothing to recover, nothing said.
+    expect(await mergelane.api.recovery()).toBeNull()
+    await mergelane.waitForHttpStatus('completed')
+  })
 
+  test('one the user paused stays paused across a quit', async ({ mergelane, serve }) => {
+    const origin = await serve({ size: SIZE })
+    const reached = origin.hold(10 * BLOCK + 500)
+    const id = await mergelane.start(origin.url(), origin.sha256, { connections: 2 })
+    await reached
+    await mergelane.api.pauseDownload(id)
+    await mergelane.waitForHttpStatus('paused')
+
+    await mergelane.quit()
+    origin.release()
+    await mergelane.launch()
+    expect((await mergelane.currentHttp())?.status).toBe('paused')
     await mergelane.api.resumeDownload(id)
     await mergelane.waitForHttpStatus('completed')
+  })
+
+  test('a browser sign-in is kept sealed on disk, and sent again after a relaunch', async ({
+    mergelane,
+    serve,
+    dirs
+  }) => {
+    const sealable = await mergelane.evaluateMain(
+      ({ safeStorage }) => safeStorage.isAsyncEncryptionAvailable(),
+      null
+    )
+    test.skip(!sealable, 'no keychain here to seal the sign-in with')
+
+    const secret = 'kept-across-restarts'
+    const origin = await serve({ size: SIZE })
+    const reached = origin.hold(10 * BLOCK + 500)
+    const id = await mergelane.start(origin.url(), origin.sha256, {
+      connections: 2,
+      browser: {
+        cookies: [
+          {
+            name: 'session',
+            value: secret,
+            domain: '127.0.0.1',
+            hostOnly: true,
+            path: '/',
+            secure: false
+          }
+        ],
+        userAgent: 'MergelaneTest/1'
+      }
+    })
+    await reached
+    const sentBefore = origin.chunkRequests()
+    expect(sentBefore.length).toBeGreaterThan(0)
+    for (const request of sentBefore) expect(request.cookie).toBe(`session=${secret}`)
+
+    await mergelane.quit()
+    origin.release()
+    // On disk it is sealed: the cookie's value is nowhere in the clear.
+    const manifest = await readFile(join(dirs.userData, 'downloads', id, 'manifest.json'), 'utf-8')
+    expect(manifest).not.toContain(secret)
+    expect(typeof JSON.parse(manifest).browser).toBe('string')
+
+    // Counted before the relaunch: it carries on by itself as soon as it opens (plan D6).
+    const seen = origin.log.length
+    await mergelane.launch()
+    await mergelane.waitForHttpStatus('completed')
+    const sentAfter = origin.chunkRequests().filter((request) => request.n > seen)
+    expect(sentAfter.length).toBeGreaterThan(0)
+    for (const request of sentAfter) expect(request.cookie).toBe(`session=${secret}`)
   })
 })
 
@@ -47,14 +118,89 @@ test.describe('crash (SIGKILL) and recover @smoke', () => {
       origin.release()
       await mergelane.launch()
 
+      // It was running, so it carries on by itself from its last save (ADR-0077).
       const restored = await mergelane.currentHttp()
       expect(restored?.id).toBe(id)
-      expect(restored?.status).toBe('paused')
+      expect(['queued', 'downloading', 'completed']).toContain(restored?.status)
+      expect(await mergelane.api.recovery()).toMatchObject({ count: 1 })
+      await expect(
+        mergelane.page.getByRole('status', {
+          name: 'Mergelane recovered after quitting unexpectedly'
+        })
+      ).toContainText('1 download picked up from the last save')
 
-      await mergelane.api.resumeDownload(id)
       await mergelane.waitForHttpStatus('completed')
     })
   }
+
+  test('progress is saved every 2 seconds, so a crash fetches only seconds again', async ({
+    mergelane,
+    serve
+  }) => {
+    // 256 KB a second in all: 64 blocks take about 16 s, long enough to watch the saves.
+    const RATE = 256 * 1024
+    const origin = await serve({ size: 64 * BLOCK, sharedBytesPerSecond: RATE })
+    const id = await mergelane.start(origin.url(), origin.sha256, { connections: 2 })
+    await mergelane.waitUntil((state) => state.bytesDownloaded > 12 * BLOCK, 30_000)
+
+    // Each save is at most a checkpoint (2 s) old, and they keep coming.
+    const first = await mergelane.waitUntil(
+      (state) => state.savedAt !== undefined && Date.now() - state.savedAt < 2_600
+    )
+    const later = await mergelane.waitUntil(
+      (state) => (state.savedAt ?? 0) > (first.savedAt ?? 0) && Date.now() - state.savedAt! < 2_600,
+      5_000
+    )
+    expect(later.savedAt! - first.savedAt!).toBeLessThan(4_000)
+
+    await mergelane.kill()
+    await mergelane.launch()
+    const note = await mergelane.api.recovery()
+    expect(note?.count).toBe(1)
+    if (note?.agoMs !== undefined) expect(note.agoMs).toBeLessThan(3_000)
+    if (note?.lostBytes !== undefined) expect(note.lostBytes).toBeLessThan(4 * RATE)
+
+    await mergelane.waitForHttpStatus('completed', 60_000)
+    expect((await mergelane.byId(id))?.status ?? 'completed').toBe('completed')
+    // Everything the server sent, less the file itself and the probes: what was fetched twice.
+    // Saved every 15 s, as before, this could reach 15 s of data; every 2 s it stays near 2 s.
+    const sent = origin.log.reduce((sum, entry) => sum + entry.bytesSent, 0)
+    const probes = origin.log
+      .filter((entry) => !origin.chunkRequests().includes(entry))
+      .reduce((sum, entry) => sum + entry.bytesSent, 0)
+    expect(sent - probes - 64 * BLOCK).toBeLessThan(5 * RATE)
+  })
+
+  test('the queue carries on after a crash, in its order', async ({ mergelane, serve }) => {
+    await mergelane.api.updateSettings({ downloadsAtOnce: 1 })
+    const origin = await serve({ size: SIZE })
+    const reached = origin.hold(6 * BLOCK)
+    const first = await mergelane.start(origin.url('/first.bin'), origin.sha256)
+    await reached
+    const second = await mergelane.start(origin.url('/second.bin'), origin.sha256)
+    expect((await mergelane.byId(second))?.status).toBe('queued')
+    // waitUntil follows the newest download; the first one is looked up by its id.
+    await expect
+      .poll(async () => (await mergelane.byId(first))?.bytesDownloaded ?? 0)
+      .toBeGreaterThan(0)
+
+    await mergelane.kill()
+    // Held again, so the first can be seen running before the second's turn.
+    const again = origin.hold(20 * BLOCK)
+    await mergelane.launch()
+    await again
+    expect((await mergelane.byId(first))?.status).toBe('downloading')
+    expect(await mergelane.byId(second)).toMatchObject({ status: 'queued' })
+    expect((await mergelane.byId(second))?.held).toBeFalsy()
+    expect(await mergelane.api.recovery()).toMatchObject({ count: 1 })
+
+    origin.release()
+    await expect
+      .poll(async () => (await mergelane.api.listDownloads()).length, { timeout: 30_000 })
+      .toBe(0)
+    const finished = await mergelane.api.listHistory()
+    expect(finished.map((entry) => entry.fileName).sort()).toEqual(['first.bin', 'second.bin'])
+  })
 })
 
 test.describe('persisted state on disk @smoke', () => {
@@ -72,6 +218,26 @@ test.describe('persisted state on disk @smoke', () => {
     origin.release()
     return { id, origin }
   }
+
+  test('a save cut off at its rename is read from its temporary file', async ({
+    mergelane,
+    serve,
+    dirs
+  }) => {
+    // A power cut between writing a save and renaming it into place: the manifest is garbled and
+    // the flushed temporary file beside it is whole and newer.
+    const { id } = await pausedDownload(mergelane, serve)
+    await mergelane.quit()
+    const manifest = join(dirs.userData, 'downloads', id, 'manifest.json')
+    await cp(manifest, `${manifest}.tmp`)
+    await writeFile(manifest, '{"version": 7, "sta')
+    await mergelane.launch()
+
+    expect((await mergelane.currentHttp())?.id).toBe(id)
+    expect(existsSync(`${manifest}.tmp`)).toBe(false)
+    await mergelane.api.resumeDownload(id)
+    await mergelane.waitForHttpStatus('completed')
+  })
 
   test('a corrupt manifest does not stop the app from starting', async ({
     mergelane,
@@ -203,6 +369,8 @@ test.describe('persisted state on disk @smoke', () => {
     await mergelane.start(done.url(), done.sha256)
     const finished = await mergelane.waitForStatus('completed')
     const { id } = await pausedDownload(mergelane, serve, 42)
+    // History as this version keeps it, for the old build's history.json below.
+    const history = await mergelane.api.listHistory()
     await mergelane.quit()
     const root = join(dirs.userData, 'downloads')
 
@@ -245,11 +413,16 @@ test.describe('persisted state on disk @smoke', () => {
     )
     await writeFile(staging, seededBytes(BLOCK, 43))
 
-    // A finished Telegram download in history, newest first, its file still on disk.
+    // A finished Telegram download in history, newest first, its file still on disk, as that build
+    // kept history: in history.json, which this version brings in once (ADR-0080).
     const historyPath = join(dirs.userData, 'history.json')
-    const history = JSON.parse(await readFile(historyPath, 'utf-8'))
     expect(history.map((entry: { id: string }) => entry.id)).toEqual([finished.id])
-    const { peakStreams: omittedPeak, ...finishedEntry } = history[0]
+    const {
+      peakStreams: omittedPeak,
+      missing: omittedMissing,
+      ...finishedEntry
+    } = history[0] as (typeof history)[number] & { peakStreams?: number }
+    void omittedMissing
     void omittedPeak
     const finishedId = '00000000-0000-4000-8000-000000000013'
     const photo = join(dirs.dest, 'shot.jpg')
@@ -301,10 +474,12 @@ test.describe('persisted state on disk @smoke', () => {
     await mergelane.api.resumeDownload(id)
     await mergelane.waitForHttpStatus('completed')
     await expect
-      .poll(async () =>
-        JSON.parse(await readFile(historyPath, 'utf-8')).map((entry: { id: string }) => entry.id)
-      )
+      .poll(async () => (await mergelane.api.listHistory()).map((entry) => entry.id))
       .toEqual([id, finished.id])
+    // Never brought in: History has no trace of it either.
+    expect((await mergelane.api.historyEntries()).map((entry) => entry.id)).not.toContain(
+      finishedId
+    )
   })
 
   test('a staging file cut short while the app was closed is fetched again', async ({

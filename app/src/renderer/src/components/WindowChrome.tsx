@@ -4,6 +4,7 @@ import {
   ArrowDownToLine,
   Gauge,
   HardDrive,
+  History,
   LayoutDashboard,
   Settings,
   Unplug,
@@ -24,6 +25,7 @@ import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip'
 import { UpdateNotice } from './UpdateNotice'
 import { HelperUpdateNotice } from './HelperUpdateNotice'
+import { AwakeLine } from './QueueEnd'
 import { CopiedLinkOffer } from './CopiedLinkOffer'
 import { onWindows, words } from '../platformWords'
 import appIcon from '../assets/brand/icon-128.png'
@@ -47,7 +49,9 @@ type Place = Screen
 const PLACES: { id: Exclude<Place, 'settings'>; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'downloads', label: 'Downloads', icon: ArrowDownToLine },
-  { id: 'networks', label: 'Networks', icon: Waypoints }
+  { id: 'networks', label: 'Networks', icon: Waypoints },
+  // Every download ever started (ADR-0080).
+  { id: 'history', label: 'History', icon: History }
 ]
 
 /** Where the window is: the dashboard, or the downloads (the list, and a download's details). */
@@ -256,6 +260,7 @@ export function Sidebar(): React.JSX.Element {
           <UpdateNotice />
           <HelperUpdateNotice />
           {schedule && <p className={cn('text-[12px] leading-snug text-ink-2', pad)}>{schedule}</p>}
+          <AwakeLine className={pad} />
           {free !== null && (
             <p className={cn('flex items-center gap-1.5 text-[12px] text-ink-3', pad)}>
               <HardDrive aria-hidden className="size-3.5" />

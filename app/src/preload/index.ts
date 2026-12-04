@@ -2,10 +2,13 @@ import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'ele
 import { IpcChannels } from '../shared/ipc-channels'
 import type { IpcContract } from '../shared/ipc-contract'
 import type { BrowserId } from '../shared/browsers'
+import type { QueueEnd } from '../shared/queueEnd'
+import type { DuplicateQuery } from '../shared/duplicates'
 import type { NetworkActivity } from '../shared/networkActivity'
 import type { SpeedTestLive, SpeedTestRequest, SpeedTestRun } from '../shared/speedTest'
 import type { UpdateChannel } from '../shared/releases'
-import type { TrayStatus } from '../shared/trayFlyout'
+import type { MenuBarCommand, MenuBarSpeedText } from '../shared/menuBarPanel'
+import type { ShowPlace, TrayStatus } from '../shared/trayFlyout'
 import type {
   AppSettings,
   DownloadUpdate,
@@ -52,6 +55,13 @@ const mergelaneApi = {
     invoke('startDownload', request, linkId),
   listDownloads: () => invoke('listDownloads'),
   listHistory: () => invoke('listHistory'),
+  historyEntries: () => invoke('historyEntries'),
+  findDuplicate: (query: DuplicateQuery) => invoke('findDuplicate', query),
+  usageReport: (from: string) => invoke('usageReport', from),
+  saveReportCsv: (csv: string) => invoke('saveReportCsv', csv),
+  historyLink: (id: string) => invoke('historyLink', id),
+  revealHistoryEntry: (id: string) => invoke('revealHistoryEntry', id),
+  forgetHistory: () => invoke('forgetHistory'),
   clearHistory: () => invoke('clearHistory'),
   networkUsage: () => invoke('networkUsage'),
   systemMerge: () => invoke('systemMerge'),
@@ -72,6 +82,11 @@ const mergelaneApi = {
   pauseDownload: (downloadId: string) => invoke('pauseDownload', downloadId),
   resumeDownload: (downloadId: string) => invoke('resumeDownload', downloadId),
   relinkDownload: (downloadId: string, url: string) => invoke('relinkDownload', downloadId, url),
+  recovery: () => invoke('recovery'),
+  dismissRecovery: () => invoke('dismissRecovery'),
+  queueEnd: () => invoke('queueEnd'),
+  cancelQueueEnd: () => invoke('cancelQueueEnd'),
+  endQueueNow: () => invoke('endQueueNow'),
   setDownloadNetwork: (downloadId: string, networkId: string, enabled: boolean) =>
     invoke('setDownloadNetwork', downloadId, networkId, enabled),
   cancelDownload: (downloadId: string) => invoke('cancelDownload', downloadId),
@@ -112,6 +127,11 @@ const mergelaneApi = {
   trayStatus: () => invoke('trayStatus'),
   resizeTrayFlyout: (height: number) => invoke('resizeTrayFlyout', height),
   closeTrayFlyout: () => invoke('closeTrayFlyout'),
+  networkTraffic: () => invoke('networkTraffic'),
+  menuBarPanel: () => invoke('menuBarPanel'),
+  menuBarChoose: (command: MenuBarCommand) => invoke('menuBarChoose', command),
+  resizeMenuBarPanel: (height: number) => invoke('resizeMenuBarPanel', height),
+  closeMenuBarPanel: () => invoke('closeMenuBarPanel'),
   speedTestStart: (request: SpeedTestRequest) => invoke('speedTestStart', request),
   speedTestCancel: () => invoke('speedTestCancel'),
   speedTestLive: () => invoke('speedTestLive'),
@@ -132,12 +152,32 @@ const mergelaneApi = {
     return () => ipcRenderer.removeListener(IpcChannels.speedTestFinished, listener)
   },
 
-  /** The notification area's menu: show Settings, or the Networks place. */
-  onShowPlace: (callback: (place: 'settings' | 'networks') => void): (() => void) => {
-    const listener = (_event: IpcRendererEvent, place: 'settings' | 'networks'): void =>
-      callback(place)
+  /** The notification area's or the menu bar's menu: show Settings, the Networks place, or New download. */
+  onShowPlace: (callback: (place: ShowPlace) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, place: ShowPlace): void => callback(place)
     ipcRenderer.on(IpcChannels.showPlace, listener)
     return () => ipcRenderer.removeListener(IpcChannels.showPlace, listener)
+  },
+
+  /** The menu bar's menu opened: its page reads the latest at once. */
+  onMenuBarPanelShown: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on(IpcChannels.menuBarPanelShown, listener)
+    return () => ipcRenderer.removeListener(IpcChannels.menuBarPanelShown, listener)
+  },
+
+  /** The menu bar's menu showed or hid the speed beside the icon: Settings shows the new choice. */
+  onMenuBarSpeedTextChanged: (callback: (mode: MenuBarSpeedText) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, mode: MenuBarSpeedText): void => callback(mode)
+    ipcRenderer.on(IpcChannels.menuBarSpeedTextChanged, listener)
+    return () => ipcRenderer.removeListener(IpcChannels.menuBarSpeedTextChanged, listener)
+  },
+
+  /** The menu bar's menu closed: its page stops asking for numbers until it opens again. */
+  onMenuBarPanelHidden: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on(IpcChannels.menuBarPanelHidden, listener)
+    return () => ipcRenderer.removeListener(IpcChannels.menuBarPanelHidden, listener)
   },
 
   /** The flyout's content changed (the window published a new status). */
@@ -148,6 +188,12 @@ const mergelaneApi = {
   },
 
   /** A network dropped or came back, or the day's fastest merged speed rose. */
+  /** The countdown to sleep or shut down started, or stopped (null), ADR-0079. */
+  onQueueEndChanged: (callback: (end: QueueEnd | null) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, end: QueueEnd | null): void => callback(end)
+    ipcRenderer.on(IpcChannels.queueEndChanged, listener)
+    return () => ipcRenderer.removeListener(IpcChannels.queueEndChanged, listener)
+  },
   onNetworkActivity: (callback: (activity: NetworkActivity) => void): (() => void) => {
     const listener = (_event: IpcRendererEvent, activity: NetworkActivity): void =>
       callback(activity)

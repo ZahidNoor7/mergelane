@@ -59,6 +59,15 @@ Last updated: 2026-11-11
   - optionally, a recorded voice-over on the narration track;
   - decide whether `promo/public/captures` (26 MB of PNG) is committed or re-captured on demand.
 
+### Release 0.8.0 (2026-12-04, branch `release-0.8.0`)
+
+- Version 0.8.0 (the extension stays 1.2.0, unchanged since 0.7.0): the new features of Phases 1 to 3 (crash-safe
+  resume, expired links, sleep or shut down after the queue, torrent file choice, history, duplicates, usage and
+  Reports, hot-swap handover), System merge on by default, and the simpler Dashboard. Changelog section written for
+  users.
+- Next: `scripts/release/local-release.mjs --version 0.8.0` on `main`, then `--upload` for the draft, then publish
+  (docs/RELEASING.md). Windows stays a preview.
+
 ### System merge on by default; a simpler Dashboard (2026-12-04, branch `merge-default-on`)
 
 - **Done (ADR-0086):** with the helper installed, the app turns System merge on at launch and after an install unless
